@@ -19,6 +19,9 @@ use App\Http\Controllers\CutiController;
 use App\Http\Controllers\ZkAccessController;
 use App\Http\Controllers\DinasLuarController;
 use App\Http\Controllers\InventarisController;
+use App\Http\Controllers\RolePermissionController;
+use App\Http\Controllers\OrgOptionController;
+use App\Http\Controllers\CompanyController;
 
 
 
@@ -31,6 +34,7 @@ Route::get('/tes', function () {
 Route::get('/dinas-luar/pengajuan/tambah', [DinasLuarController::class, 'create'])->name('dinas-luar.create');
 Route::post('/dinas-luar/pengajuan', [DinasLuarController::class, 'store'])->name('dinas-luar.store');
 Route::get('/spd', [DinasLuarController::class, 'create'])->name('spd.form'); // alias short URL seperti bit.ly/SPD-2025
+Route::get('/sppd', [DinasLuarController::class, 'create'])->name('sppd.form'); // alias lain untuk /spd
 
 // Pengajuan Claim Dinas Realisasi Biaya (Dapat diakses Publik / Tanpa Login atau dengan Login)
 Route::get('/dinas-luar/claim/tambah', [DinasLuarController::class, 'createKlaim'])->name('dinas-luar.claim.create');
@@ -45,17 +49,7 @@ Route::get('/', function () {
     if (!Auth::check()) {
         return redirect('/login');
     }
-    $role = Auth::user()->role;
-
-    if ($role === 'pegawai') {
-        return redirect()->route('dashboard');
-    } elseif ($role === 'hrd') {
-        return redirect()->route('hrd.dashboard');
-    } elseif ($role === 'head' || $role === 'eksekutif' || $role === 'it') {
-        return redirect()->route('head.dashboard');
-    }
-
-    return redirect('/login');
+    return redirect()->route(Auth::user()->homeRouteName());
 });
 Route::middleware('pegawai')->group(function () {
     Route::get('/dashboard', [UserController::class, 'index'])->middleware(['auth', 'verified'])->name('dashboard');
@@ -82,26 +76,31 @@ Route::middleware('pegawai')->group(function () {
     Route::put('/dokumen/resign/{id}', [PegawaiController::class, 'update'])->name('pegawai.resign.update');
 
     Route::get('/pegawai/cuti', [CutiController::class, 'index'])->middleware(['auth', 'verified'])->name('pegawai.cuti');
-    Route::put('/user/jatah-cuti/{id}', [CutiController::class, 'update'])->name('jatah-cuti.update');
-    Route::get('/user/jatah-cuti/{id}', [CutiController::class, 'show'])->name('jatah-cuti.show');
-    Route::post('/user/jatah-cuti', [CutiController::class, 'store'])->name('jatah-cuti.store');
-    Route::delete('/user/jatah-cuti/{id}', [CutiController::class, 'destroy'])->name('jatah-cuti.destroy');
 
-        Route::get('/hrd/cuti', [CutiController::class, 'Admin'])->name('hrd.cuti.index');
 
             Route::get('/cuti', [CutiController::class, 'index'])->name('cuti.index');
     Route::get('/cuti/create', [CutiController::class, 'create'])->name('cuti.create');
-    Route::get('/cuti/rekan-kerja', [CutiController::class, 'getRekanKerja'])->name('cuti.rekan-kerja');
 
-    Route::get('/cuti/approvers', [UserController::class, 'getApprovers'])->name('cuti.approvers'); // Route baru
 
 });
 
 Route::middleware('hrd')->group(function () {
+    Route::put('/user/jatah-cuti/{id}', [CutiController::class, 'update'])->name('jatah-cuti.update');
+    Route::get('/user/jatah-cuti/{id}', [CutiController::class, 'show'])->name('jatah-cuti.show');
+    Route::post('/user/jatah-cuti', [CutiController::class, 'store'])->name('jatah-cuti.store');
+    Route::delete('/user/jatah-cuti/{id}', [CutiController::class, 'destroy'])->name('jatah-cuti.destroy');
+    Route::get('/hrd/cuti', [CutiController::class, 'Admin'])->name('hrd.cuti.index');
+
+    // Data seluruh pegawai & kehadiran: hanya untuk halaman HRD
+    Route::get('/api/users', [UserController::class, 'getUsers']);
+    Route::get('/api/userss', [IzinController::class, 'getUsers']);
+    Route::get('/api/heads', [IzinController::class, 'getHeads']);
+    Route::get('/kehadiran', [HrdController::class, 'getByDate']);
 
     Route::get('/api/pegawai', [UserController::class, 'getPegawai'])->middleware(['auth', 'verified'])->name('getPegawai');
     Route::get('/HRD/dashboard', [HrdController::class, 'index'])->middleware(['auth', 'verified'])->name('hrd.dashboard');
     Route::get('/pegawai/list', [UserController::class, 'pegawai'])->middleware(['auth', 'verified'])->name('pegawai');
+    Route::get('/pegawai/detail-absensi/{id}', [AbsensiController::class, 'absensiPegawaiDetail'])->name('pegawai.detail-absensi');
     Route::post('/pegawai', [UserController::class, 'store'])->name('pegawai.store');
     Route::post('/pegawai/{id}/invite', [UserController::class, 'sendInvitation'])->name('pegawai.invite');
     Route::put('/pegawai/{id}', [UserController::class, 'update'])->name('pegawai.update');
@@ -175,7 +174,6 @@ Route::middleware('hrd')->group(function () {
     Route::delete('/cuti/{id}', [CutiController::class, 'destroy'])->name('hrd.cuti.destroy');
     Route::post('/cuti/calculate', [CutiController::class, 'calculateCuti'])->name('hrd.cuti.calculate');
 
-    Route::post('/hrd/cuti/approval', [CutiController::class, 'approval'])->name('hrd.cuti.approval');
 
     Route::post('/hrd/cuti/store-pengajuan-admin', [CutiController::class, 'storePengajuanAdmin'])
     ->name('hrd.cuti.storePengajuanAdmin');
@@ -189,6 +187,7 @@ Route::middleware('hrd')->group(function () {
     
 });
 Route::middleware('head')->group(function () {
+    Route::get('/head/api/pegawai', [UserController::class, 'getPegawaiHead'])->name('head.getPegawai');
     Route::get('/HEAD/dashboard', [HrdController::class, 'head'])->middleware(['auth', 'verified'])->name('head.dashboard');
     Route::get('/absensi/list/{divisi}', [AbsensiController::class, 'absensiHead'])->name('absensi.head');
     Route::get('/kehadiran/divisi', [HrdController::class, 'getByDateAndDivisi']);
@@ -197,16 +196,14 @@ Route::middleware('head')->group(function () {
 });
 
 Route::middleware('auth')->group(function () {
-    Route::get('/api/users', [UserController::class, 'getUsers']);
-    Route::get('/kehadiran', [HrdController::class, 'getByDate']);
+    // Persetujuan cuti: controller memastikan hanya penyetuju yang ditunjuk
+    Route::post('/hrd/cuti/approval', [CutiController::class, 'approval'])->name('hrd.cuti.approval');
     Route::get('/api/holidays', [UserController::class, 'holiday']);
     Route::delete('/cuti/pengajuan/{id}', [CutiController::class, 'destroyPengajuan'])->name('cuti.destroy-pengajuan');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
-    Route::get('/api/userss', [IzinController::class, 'getUsers']);
-    Route::get('/api/heads', [IzinController::class, 'getHeads']);
     Route::get('/izin/{id}/pdf', [IzinController::class, 'generatePdf'])->name('izin.pdf');
     Route::get('/api/kehadiran/by-user', [HrdController::class, 'getByUser']);
     Route::get('/cuti/download-pdf/{id}', [CutiController::class, 'downloadPdf'])->name('cuti.download-pdf');
@@ -215,14 +212,18 @@ Route::middleware('auth')->group(function () {
     Route::post('/perizinan/{id}/reject', [IzinController::class, 'reject'])->name('izin.reject');
 
     Route::post('/cuti/store', [CutiController::class, 'storePengajuan'])->name('cuti.store');
+    Route::get('/cuti/rekan-kerja', [CutiController::class, 'getRekanKerja'])->name('cuti.rekan-kerja');
+    Route::get('/cuti/approvers', [CutiController::class, 'getApprovers'])->name('cuti.approvers');
     Route::get('/hrd/cuti/download-file/{id}', [CutiController::class, 'downloadFileCuti'])
     ->name('cuti.download-Manual');
 
     // Dinas Luar
     Route::get('/dinas-luar/pengajuan', [DinasLuarController::class, 'pengajuan'])->name('dinas-luar.pengajuan');
+    Route::post('/dinas-luar/pengajuan/{id}/approve-atasan', [DinasLuarController::class, 'approveAtasan'])->name('dinas-luar.approve-atasan');
     Route::put('/dinas-luar/pengajuan/{id}/status', [DinasLuarController::class, 'updateStatus'])->name('dinas-luar.update-status');
     Route::delete('/dinas-luar/pengajuan/{id}', [DinasLuarController::class, 'destroy'])->name('dinas-luar.destroy');
     Route::get('/dinas-luar/pengajuan/{id}/pdf', [DinasLuarController::class, 'downloadPdf'])->name('dinas-luar.pdf');
+    Route::post('/dinas-luar/settings', [DinasLuarController::class, 'updateTtdSettings'])->name('dinas-luar.settings.update');
     Route::get('/dinas-luar/pencatatan', [DinasLuarController::class, 'pencatatan'])->name('dinas-luar.pencatatan');
     Route::get('/dinas-luar/claim', [DinasLuarController::class, 'pencatatan'])->name('dinas-luar.claim'); // alias nama menu Claim Dinas
     Route::put('/dinas-luar/claim/{id}/status', [DinasLuarController::class, 'updateStatusKlaim'])->name('dinas-luar.claim.update-status');
@@ -238,6 +239,19 @@ Route::middleware('auth')->group(function () {
         Route::put('/inventaris/{id}', [InventarisController::class, 'update'])->name('inventaris.update');
         Route::delete('/inventaris/{id}', [InventarisController::class, 'destroy'])->name('inventaris.destroy');
     });
+
+    // Pilihan divisi & jabatan
+    Route::post('/org-options', [OrgOptionController::class, 'store'])->name('org-options.store');
+    Route::delete('/org-options/{id}', [OrgOptionController::class, 'destroy'])->name('org-options.destroy');
+    Route::post('/companies', [CompanyController::class, 'store'])->name('companies.store');
+    Route::delete('/companies/{id}', [CompanyController::class, 'destroy'])->name('companies.destroy');
+
+    // Manajemen Role & Permission
+    Route::get('/roles', [RolePermissionController::class, 'index'])->name('roles.index');
+    Route::post('/roles', [RolePermissionController::class, 'store'])->name('roles.store');
+    Route::put('/roles/{id}/permissions', [RolePermissionController::class, 'updatePermissions'])->name('roles.update-permissions');
+    Route::delete('/roles/{id}', [RolePermissionController::class, 'destroy'])->name('roles.destroy');
+    Route::post('/roles/sync-users', [RolePermissionController::class, 'syncExistingUsers'])->name('roles.sync-users');
 
 });
 

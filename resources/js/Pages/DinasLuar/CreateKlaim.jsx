@@ -7,6 +7,7 @@ import {
   AlertCircle, ChevronDown, Check, Download, Paperclip, FileSpreadsheet, Loader2, Sparkles
 } from 'lucide-react';
 import { toast, ToastContainer } from 'react-toastify';
+import { confirmToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
 
 export default function CreateKlaim({ spdList = [] }) {
@@ -917,8 +918,8 @@ export default function CreateKlaim({ spdList = [] }) {
 
             <button
               type="button"
-              onClick={() => {
-                if (confirm('Kosongkan semua data isian?')) {
+              onClick={async () => {
+                if (await confirmToast('Kosongkan semua data isian?')) {
                   setItems([{ tanggal: '', rincian_biaya: '', nominal: '' }]);
                   setFileNota(null);
                 }

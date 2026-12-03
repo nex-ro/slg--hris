@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { FileText, Download, ChevronRight, ChevronLeft } from 'lucide-react';
 import LayoutTemplate from '@/Layouts/LayoutTemplate';
 import { router } from '@inertiajs/react';
+import { alertToast } from '../../../utils/dialog';
 
 export default function FileResign({ resign }) {
   const [currentPage, setCurrentPage] = useState(1);
@@ -90,13 +91,13 @@ export default function FileResign({ resign }) {
     
     router.post(`/dokumen/file-resign/${resign.id}`, formData, {
       onSuccess: () => {
-        alert('Form berhasil disubmit dan disimpan!');
+        alertToast('Form berhasil disubmit dan disimpan!', 'success');
         router.visit('/dokumen'); // Redirect ke /dokumen
         setLoading(false);
       },
       onError: (errors) => {
         console.error('Error:', errors);
-        alert('Terjadi kesalahan saat submit form');
+        alertToast('Terjadi kesalahan saat submit form', 'error');
         setLoading(false);
       }
     });

@@ -1,6 +1,7 @@
   import { useState, useEffect, useMemo } from 'react';
-  import { Head, router } from '@inertiajs/react';
+  import { Head, router, Link, usePage } from '@inertiajs/react';
   import LayoutTemplate from "@/Layouts/LayoutTemplate";
+  import RoleDropdown from "@/Components/RoleDropdown";
   import { ToastContainer } from 'react-toastify';
   import {
     Pencil,
@@ -21,9 +22,11 @@
     Eye,
     EyeOff,
     Send,
+    CalendarCheck,
   } from 'lucide-react';
   import { flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
   import { toast } from 'react-toastify';
+import { confirmToast } from '../../utils/dialog';
   import 'react-toastify/dist/ReactToastify.css';
 
   const activeColumns = [
@@ -50,9 +53,31 @@
     { id: 'actions', header: 'Aksi', enableSorting: false },
   ];
 
+  const inputClass = 'w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500';
+  const labelClass = 'block text-sm font-medium text-gray-700 mb-1.5';
+  const hintClass = 'text-xs text-gray-500 mt-1.5';
+  // Tingkat jabatan per baris; satu baris hanya boleh salah satu
+  const levelFlags = [['is_head', 'Head'], ['is_manager', 'Manager'], ['is_spv', 'SPV']];
+  const levelLabel = (p) => {
+    const found = levelFlags.find(([key]) => p[key]);
+    return found && found[1].toLowerCase() !== (p.jabatan || '').toLowerCase() ? ` (${found[1]})` : '';
+  };
+  const assignmentGrid = 'sm:grid-cols-[1fr_1fr_44px_64px_44px_56px] sm:gap-2';
+
+  function FormSection({ title, children }) {
+    return (
+      <section>
+        <h3 className="text-sm font-bold text-gray-900 pb-2 mb-4 border-b border-gray-100">{title}</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{children}</div>
+      </section>
+    );
+  }
+
   function Pegawai({ flash }) {
+    const { csrf_token: sharedCsrfToken } = usePage().props;
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
+    const [formTab, setFormTab] = useState('akun');
     const [currentUser, setCurrentUser] = useState(null);
     const [isFilterOpen, setIsFilterOpen] = useState(false);
     const [isSubmittingForm, setIsSubmittingForm] = useState(false);
@@ -92,6 +117,11 @@ useEffect(() => {
     password: '',
     password_confirmation: '',
     role: 'pegawai',
+    extra_roles: [],
+    positions: [],
+    primary_is_head: false,
+    primary_is_manager: false,
+    primary_is_spv: false,
     active: true,
     tmk: '',
     tanggal_keluar: '',
@@ -101,6 +131,104 @@ useEffect(() => {
     keterangan: '',
     ttd: null
   });
+    const [roleOptions, setRoleOptions] = useState([]);
+
+    const [divisiOptions, setDivisiOptions] = useState([]);
+    const [jabatanOptions, setJabatanOptions] = useState([]);
+
+    const selectedRoles = [...new Set([(formData.role || '').toLowerCase(), ...formData.extra_roles])].filter(Boolean);
+
+    // Eksekutif tidak perlu mengisi data kerja
+    const isExecutive = selectedRoles.includes('eksekutif');
+    const formTabs = [
+      { key: 'akun', label: 'Akun' },
+      { key: 'jabatan', label: 'Role & Jabatan' },
+      ...(isExecutive ? [] : [{ key: 'kerja', label: 'Data Kerja' }]),
+      { key: 'lainnya', label: 'Lainnya' },
+    ];
+
+    // Tab tempat field yang ditolak server berada
+    const tabForField = (field = '') => {
+      if (/^(role|extra_roles|positions|jabatan|divisi|primary_is_)/.test(field)) return 'jabatan';
+      if (/^(tmk|tanggal_keluar|tower)/.test(field)) return isExecutive ? 'akun' : 'kerja';
+      if (/^(ttd|keterangan)/.test(field)) return 'lainnya';
+      return 'akun';
+    };
+
+    const toggleRole = (name) => {
+      const next = selectedRoles.includes(name)
+        ? selectedRoles.filter((r) => r !== name)
+        : [...selectedRoles, name];
+
+      if (next.length === 0) {
+        toast.warning('Pilih minimal satu role.');
+        return;
+      }
+
+      // Role utama dipertahankan selama masih dipilih, kalau tidak diambil dari urutan prioritas
+      const current = (formData.role || '').toLowerCase();
+      const primary = next.includes(current)
+        ? formData.role
+        : ['admin', 'hrd', 'eksekutif', 'it', 'head', 'atasan', 'site', 'pegawai'].find((r) => next.includes(r)) || next[0];
+
+      setFormData((prev) => ({
+        ...prev,
+        role: primary,
+        extra_roles: next.filter((r) => r !== primary.toLowerCase()),
+      }));
+    };
+
+    // Nilai lama yang belum ada di daftar tetap tampil agar tidak hilang saat diedit
+    const withCurrent = (options, current) =>
+      current && !options.includes(current) ? [current, ...options] : options;
+
+    // Baris pertama = jabatan utama, sisanya jabatan tambahan
+    const assignmentRows = [
+      {
+        jabatan: formData.jabatan,
+        divisi: formData.divisi,
+        is_head: formData.primary_is_head,
+        is_manager: formData.primary_is_manager,
+        is_spv: formData.primary_is_spv,
+      },
+      ...formData.positions,
+    ];
+
+    const updateAssignment = (index, field, value) => {
+      if (index > 0) {
+        updatePosition(index - 1, field, value);
+        return;
+      }
+      const key = field.startsWith('is_') ? `primary_${field}` : field;
+      setFormData((prev) => ({ ...prev, [key]: value }));
+    };
+
+    // Mencentang satu tingkat melepas tingkat lain pada baris yang sama
+    const toggleLevel = (index, field, checked) => {
+      levelFlags.forEach(([key]) => {
+        if (key === field) updateAssignment(index, key, checked);
+        else if (checked) updateAssignment(index, key, false);
+      });
+    };
+
+    const addPosition = () => {
+      setFormData((prev) => ({
+        ...prev,
+        positions: [...prev.positions, { jabatan: '', divisi: '', is_head: false, is_manager: false, is_spv: false }],
+      }));
+    };
+
+    const updatePosition = (index, field, value) => {
+      setFormData((prev) => ({
+        ...prev,
+        positions: prev.positions.map((p, i) => (i === index ? { ...p, [field]: value } : p)),
+      }));
+    };
+
+    const removePosition = (index) => {
+      setFormData((prev) => ({ ...prev, positions: prev.positions.filter((_, i) => i !== index) }));
+    };
+
     const [ttdPreview, setTtdPreview] = useState(null);
   // Debounced effect untuk semua filter changes
   useEffect(() => {
@@ -114,29 +242,81 @@ useEffect(() => {
 
   const [invitingId, setInvitingId] = useState(null);
 
+  const getXsrfTokenFromCookie = () => {
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+  };
+
+  const fetchFreshCsrfToken = async () => {
+    try {
+      const response = await fetch(window.location.href, {
+        method: 'GET',
+        credentials: 'same-origin',
+      });
+      if (response.ok) {
+        const html = await response.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const newToken = doc.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+        if (newToken) {
+          const metaTag = document.querySelector('meta[name="csrf-token"]');
+          if (metaTag) {
+            metaTag.setAttribute('content', newToken);
+          }
+          return newToken;
+        }
+      }
+    } catch (error) {
+      console.error('Error refreshing CSRF token:', error);
+    }
+    return null;
+  };
+
   const handleSendInvite = async (user) => {
     if (!user.email) {
       toast.warning('Pegawai ini tidak memiliki alamat email!');
       return;
     }
 
-    if (!confirm(`Kirim link undangan aktivasi akun & buat password ke email ${user.email} (${user.name})?`)) {
+    if (!await confirmToast(`Kirim link undangan aktivasi akun & buat password ke email ${user.email} (${user.name})?`)) {
       return;
     }
 
     setInvitingId(user.id);
     try {
-      const response = await fetch(`/pegawai/${user.id}/invite`, {
-        method: 'POST',
-        headers: {
+      const buildHeaders = (csrfOverride = null) => {
+        const headers = {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-          'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || ''
+        };
+        const xsrfCookie = getXsrfTokenFromCookie();
+        const csrfToken = csrfOverride || sharedCsrfToken || document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+        if (csrfOverride && csrfOverride !== '') {
+          headers['X-CSRF-TOKEN'] = csrfOverride;
+        } else if (xsrfCookie) {
+          headers['X-XSRF-TOKEN'] = xsrfCookie;
+        } else if (csrfToken) {
+          headers['X-CSRF-TOKEN'] = csrfToken;
         }
+        return headers;
+      };
+
+      let response = await fetch(`/pegawai/${user.id}/invite`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildHeaders(),
       });
 
-      const result = await response.json();
+      if (response.status === 419) {
+        const freshToken = await fetchFreshCsrfToken();
+        response = await fetch(`/pegawai/${user.id}/invite`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: buildHeaders(freshToken),
+        });
+      }
+
+      const result = await response.json().catch(() => ({}));
       if (response.ok && result.success) {
         toast.success(result.message || 'Link undangan berhasil dikirim!');
       } else {
@@ -186,6 +366,9 @@ useEffect(() => {
     
     const data = await response.json();
     setUsers(data.users);
+    setRoleOptions(data.roleOptions || []);
+    setDivisiOptions(data.divisiOptions || []);
+    setJabatanOptions(data.jabatanOptions || []);
     setDivisiList(data.divisiList || []);
     setJabatanList(data.jabatanList || []);
     setCurrentPage(page);
@@ -206,6 +389,11 @@ useEffect(() => {
         password: '',
         password_confirmation: '',
         role: 'pegawai',
+        extra_roles: [],
+        positions: [],
+        primary_is_head: false,
+        primary_is_manager: false,
+        primary_is_spv: false,
         active: true,
         tmk: '',
         tanggal_keluar: '',
@@ -224,6 +412,7 @@ useEffect(() => {
 
     const openAddModal = () => {
       resetForm();
+      setFormTab('akun');
       setIsModalOpen(true);
     };
 
@@ -235,6 +424,13 @@ useEffect(() => {
         password: '',
         password_confirmation: '',
         role: user.role,
+        primary_is_head: Boolean(user.primary_is_head ?? ['head', 'atasan'].includes((user.role || '').toLowerCase())),
+        primary_is_manager: Boolean(user.primary_is_manager),
+        primary_is_spv: Boolean(user.primary_is_spv),
+        extra_roles: user.extra_roles || [],
+        positions: (user.positions || []).map(({ jabatan, divisi, is_head, is_manager, is_spv }) => ({
+          jabatan, divisi, is_head: Boolean(is_head), is_manager: Boolean(is_manager), is_spv: Boolean(is_spv),
+        })),
         active: user.active,
         tmk: user.tmk || '',
           tanggal_keluar: user.tanggal_keluar || '', 
@@ -249,6 +445,7 @@ useEffect(() => {
       setIsEditing(true);
       setShowEmployeePassword(false);
       setShowEmployeePasswordConfirmation(false);
+      setFormTab('akun');
       setIsModalOpen(true);
     };
 
@@ -261,6 +458,14 @@ useEffect(() => {
       e.preventDefault();
 
       if (isSubmittingForm) return;
+
+      // Field wajib bisa berada di tab yang tersembunyi: buka tabnya dulu, baru tampilkan pesannya
+      const invalid = e.currentTarget.querySelector('input:invalid, select:invalid, textarea:invalid');
+      if (invalid) {
+        setFormTab(invalid.closest('[data-tab]')?.dataset.tab || 'akun');
+        setTimeout(() => invalid.reportValidity(), 50);
+        return;
+      }
       if (formData.password && formData.password !== formData.password_confirmation) {
         toast.error('Konfirmasi password tidak cocok.');
         return;
@@ -278,6 +483,11 @@ useEffect(() => {
           submitData.append('active', value ? '1' : '0');
         } else if (key === 'tanggal_keluar') {
           submitData.append(key, value || '');
+        } else if (key.startsWith('primary_is_')) {
+          submitData.append(key, value ? '1' : '0');
+        } else if (key === 'extra_roles' || key === 'positions') {
+          // Selalu dikirim (termasuk daftar kosong) supaya bisa dihapus
+          submitData.append(key, JSON.stringify(value));
         } else if (key === 'password_confirmation' && !formData.password) {
           return;
         } else if (value !== null && value !== '') {
@@ -297,6 +507,7 @@ useEffect(() => {
           fetchData(isEditing ? currentPage : 1);
         },
         onError: (errors) => {
+          setFormTab(tabForField(Object.keys(errors)[0]));
           const errorMessage = (Array.isArray(errors.id) ? errors.id[0] : errors.id)
             || Object.values(errors).flat().find(Boolean);
           toast.error(errorMessage || 'Gagal menyimpan data pegawai.', {
@@ -310,8 +521,8 @@ useEffect(() => {
       });
     };
 
-    const handleDelete = (id) => {
-    if (confirm('Apakah Anda yakin ingin menghapus pegawai ini?')) {
+    const handleDelete = async (id) => {
+    if (await confirmToast('Apakah Anda yakin ingin menghapus pegawai ini?')) {
       router.delete(`/pegawai/${id}`, {
         onSuccess: () => {
           fetchData(currentPage); 
@@ -540,7 +751,128 @@ useEffect(() => {
       </div>
     )}
 
-            <div className="overflow-x-auto">
+            {/* Tampilan Khusus Mobile: Card List (Tanpa Scroll Horizontal) */}
+            <div className="block md:hidden">
+              {table.getRowModel().rows.length > 0 ? (
+                <div className="divide-y divide-gray-100">
+                  {table.getRowModel().rows.map(({ original: user }) => (
+                    <div key={user.id} className="p-3.5 hover:bg-gray-50/80 transition-colors space-y-2.5">
+                      {/* Baris 1: ID, Nama, Status */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-mono font-bold text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                              #{user.id}
+                            </span>
+                            <h3 className="text-sm font-bold text-gray-900 truncate">
+                              {user.name}
+                            </h3>
+                          </div>
+                          <p className="text-xs text-gray-500 truncate mt-0.5">
+                            {user.email || '-'}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          <span className={`px-2 py-0.5 text-[10px] font-semibold rounded-full ${
+                            user.active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                          }`}>
+                            {user.active ? 'Aktif' : 'Non-Aktif'}
+                          </span>
+                          <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-purple-100 text-purple-800">
+                            {user.role}
+                          </span>
+                        {(user.extra_roles || []).map((r) => (
+                          <span key={r} className="ml-1 px-2 py-1 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-700">{r}</span>
+                        ))}
+                        </div>
+                      </div>
+
+                      {/* Baris 2: Info Grid (Divisi, Jabatan, Tower, TMK) */}
+                      <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/80 p-2.5 rounded-xl border border-gray-100 text-gray-600">
+                        <div className="truncate">
+                          <span className="text-gray-400 block text-[10px] uppercase font-semibold">Divisi</span>
+                          <span className="font-medium text-gray-900">{user.divisi || '-'}</span>
+                          {(user.positions || []).map((p) => (
+                            <span key={p.id} className="block text-gray-500">{p.divisi}</span>
+                          ))}
+                        </div>
+                        <div className="truncate">
+                          <span className="text-gray-400 block text-[10px] uppercase font-semibold">Jabatan</span>
+                          <span className="font-medium text-gray-900 truncate block" title={user.jabatan}>{user.jabatan || '-'}</span>
+                          {(user.positions || []).map((p) => (
+                            <span key={p.id} className="block text-gray-500 truncate">{p.jabatan}{levelLabel(p)}</span>
+                          ))}
+                        </div>
+                        <div className="truncate">
+                          <span className="text-gray-400 block text-[10px] uppercase font-semibold">Tower</span>
+                          <span className="font-medium text-gray-900">{user.tower || '-'}</span>
+                        </div>
+                        <div className="truncate">
+                          <span className="text-gray-400 block text-[10px] uppercase font-semibold">
+                            {activeTab === 'resign' ? 'Tgl Keluar' : 'TMK'}
+                          </span>
+                          <span className="font-medium text-gray-900">
+                            {activeTab === 'resign' ? (user.tanggal_keluar || '-') : (user.tmk || '-')}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Baris 3: Tombol Aksi Lengkap & Mudah Ditekan */}
+                      <div className="flex items-center justify-between pt-1">
+                        <Link
+                          href={`/pegawai/detail-absensi/${user.id}`}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition"
+                        >
+                          <CalendarCheck size={15} />
+                          <span>Lihat Absensi</span>
+                        </Link>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => handleSendInvite(user)}
+                            disabled={invitingId === user.id || !user.email}
+                            className={`p-1.5 rounded-lg transition ${
+                              invitingId === user.id
+                                ? 'bg-amber-100 text-amber-600 animate-pulse'
+                                : 'text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50'
+                            } disabled:opacity-40 disabled:cursor-not-allowed`}
+                            title={user.email ? `Kirim Link Undangan (${user.email})` : 'Email tidak tersedia'}
+                          >
+                            <Send size={16} className={invitingId === user.id ? 'animate-spin' : ''} />
+                          </button>
+                          {user.bisa_diubah !== false && (
+                            <button
+                              onClick={() => openEditModal(user)}
+                              className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition"
+                              title="Edit Pegawai"
+                            >
+                              <Pencil size={16} />
+                            </button>
+                          )}
+                          {user.bisa_diubah !== false && (
+                            <button
+                              onClick={() => handleDelete(user.id)}
+                              className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg transition"
+                              title="Hapus Pegawai"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-8 text-center text-xs text-gray-500">
+                  {activeFilters > 0 ? 'Tidak ada data sesuai filter' : 'Belum ada data pegawai'}
+                </div>
+              )}
+            </div>
+
+            {/* Tampilan Desktop: Tabel Lengkap */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-gray-50 border-b">
                   {table.getHeaderGroups().map(headerGroup => (
@@ -578,6 +910,9 @@ useEffect(() => {
                         <span className="px-2 py-1 text-xs font-semibold rounded-full bg-purple-100 text-purple-800">
                           {user.role}
                         </span>
+                        {(user.extra_roles || []).map((r) => (
+                          <span key={r} className="ml-1 px-2 py-1 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-700">{r}</span>
+                        ))}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-2 py-1 text-xs font-semibold rounded-full ${
@@ -589,11 +924,17 @@ useEffect(() => {
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                         {activeTab === 'resign' ? (user.tanggal_keluar || '-') : (user.tmk || '-')}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{user.divisi || '-'}</td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{user.divisi || '-'}
+                        {(user.positions || []).map((p) => (
+                          <div key={p.id} className="text-xs text-gray-500">{p.divisi}</div>
+                        ))}</td>
                         <td className="px-6 py-4 text-sm text-gray-900">
                           <div className="max-w-[150px] truncate" title={user.jabatan}>
                             {user.jabatan || '-'}
                           </div>
+                          {(user.positions || []).map((p) => (
+                            <div key={p.id} className="max-w-[150px] truncate text-xs text-gray-500">{p.jabatan}{levelLabel(p)}</div>
+                          ))}
                         </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-2 py-1 text-xs font-semibold rounded-full ${
@@ -604,6 +945,13 @@ useEffect(() => {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                         <div className="flex items-center gap-1.5">
+                          <Link
+                            href={`/pegawai/detail-absensi/${user.id}`}
+                            className="p-1.5 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition"
+                            title="Lihat Absensi Pegawai"
+                          >
+                            <CalendarCheck size={17} />
+                          </Link>
                           <button
                             onClick={() => handleSendInvite(user)}
                             disabled={invitingId === user.id || !user.email}
@@ -616,20 +964,24 @@ useEffect(() => {
                           >
                             <Send size={17} className={invitingId === user.id ? 'animate-spin' : ''} />
                           </button>
-                          <button
-                            onClick={() => openEditModal(user)}
-                            className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition"
-                            title="Edit Pegawai"
-                          >
-                            <Pencil size={17} />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(user.id)}
-                            className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg transition"
-                            title="Hapus Pegawai"
-                          >
-                            <Trash2 size={17} />
-                          </button>
+                          {user.bisa_diubah !== false && (
+                            <button
+                              onClick={() => openEditModal(user)}
+                              className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition"
+                              title="Edit Pegawai"
+                            >
+                              <Pencil size={17} />
+                            </button>
+                          )}
+                          {user.bisa_diubah !== false && (
+                            <button
+                              onClick={() => handleDelete(user.id)}
+                              className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg transition"
+                              title="Hapus Pegawai"
+                            >
+                              <Trash2 size={17} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -696,297 +1048,306 @@ useEffect(() => {
 
           {/* Modal Form */}
           {isModalOpen && (
-            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-              <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-                  <div className="flex justify-between items-center mb-4">
-                  <h2 className="text-xl font-bold text-gray-800">
-                    {isEditing ? 'Edit Pegawai' : 'Tambah Pegawai'}
-                  </h2>
-                  <button onClick={closeModal} className="text-gray-500 hover:text-gray-700">
-                    <X size={24} />
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-6">
+              <div role="dialog" aria-modal="true" aria-labelledby="pegawai-modal-title" className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+                <div className="flex items-start justify-between gap-4 px-5 sm:px-6 py-4 border-b border-gray-200">
+                  <div>
+                    <h2 id="pegawai-modal-title" className="text-lg font-bold text-gray-900">
+                      {isEditing ? 'Edit Pegawai' : 'Tambah Pegawai'}
+                    </h2>
+                    <p className="text-sm text-gray-500 mt-0.5">
+                      {isEditing ? `Perbarui data ${currentUser?.name || 'pegawai'}` : 'Lengkapi data pegawai baru'}
+                    </p>
+                  </div>
+                  <button type="button" onClick={closeModal} aria-label="Tutup" className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100">
+                    <X size={20} />
                   </button>
                 </div>
 
-                <form onSubmit={handleSubmit} aria-busy={isSubmittingForm}>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        ID Pegawai <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="number"
-                        name="id"
-                        value={formData.id}
-                        onChange={handleChange}
-                        required
-                        placeholder="Contoh: 101, 102, 103..."
-                        disabled={isEditing} // <-- Tambahkan ini
-                        className={`w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                          isEditing ? "bg-gray-100 cursor-not-allowed" : ""
-                        }`}
-                      />
-                      <p className="text-xs text-gray-500 mt-1">
-                        Masukkan ID unik untuk pegawai (angka)
-                      </p>
-                    </div>
-
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Nama <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        name="name"
-                        value={formData.name}
-                        onChange={handleChange}
-                        required
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Email <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="email"
-                        name="email"
-                        value={formData.email}
-                        onChange={handleChange}
-                        required
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Password {isEditing ? '(Kosongkan jika tidak ingin mengubah)' : <span className="text-red-500">*</span>}
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showEmployeePassword ? 'text' : 'password'}
-                          name="password"
-                          value={formData.password}
-                          onChange={handleChange}
-                          required={!isEditing}
-                          minLength={8}
-                          className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowEmployeePassword(!showEmployeePassword)}
-                          aria-label={showEmployeePassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                        >
-                          {showEmployeePassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Konfirmasi Password {isEditing ? '(Isi jika mengubah password)' : <span className="text-red-500">*</span>}
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showEmployeePasswordConfirmation ? 'text' : 'password'}
-                          name="password_confirmation"
-                          value={formData.password_confirmation}
-                          onChange={handleChange}
-                          required={!isEditing || Boolean(formData.password)}
-                          minLength={8}
-                          className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowEmployeePasswordConfirmation(!showEmployeePasswordConfirmation)}
-                          aria-label={showEmployeePasswordConfirmation ? 'Sembunyikan konfirmasi password' : 'Tampilkan konfirmasi password'}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                        >
-                          {showEmployeePasswordConfirmation ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Role <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        name="role"
-                        value={formData.role}
-                        onChange={handleChange}
-                        required
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                <form onSubmit={handleSubmit} noValidate aria-busy={isSubmittingForm} className="flex flex-col min-h-0">
+                  <div role="tablist" className="flex gap-1 px-5 sm:px-6 border-b border-gray-200 overflow-x-auto shrink-0">
+                    {formTabs.map((tab) => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={formTab === tab.key}
+                        onClick={() => setFormTab(tab.key)}
+                        className={`px-4 py-3 -mb-px text-sm font-semibold whitespace-nowrap border-b-2 transition ${formTab === tab.key ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
                       >
-                        <option value="pegawai">Pegawai</option>
-                        <option value="hrd">HRD</option>
-                        <option value="head">Head</option>
-                        <option value="Site">Site</option>
-                        <option value="eksekutif">Eksekutif</option>
-                        <option value="it">IT</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        TMK(Tanggal Mulai Kerja)
-                      </label>
-                      <input
-                        type="date"
-                        name="tmk"
-                        value={formData.tmk}
-                        onChange={handleChange}
-                        required
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Tanggal Keluar (Opsional)
-                      </label>
-                      <div className="flex gap-2">
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="overflow-y-auto px-5 sm:px-6 py-5 h-[460px]">
+                    <div data-tab="akun" hidden={formTab !== 'akun'}>
+                    <FormSection title="Informasi Akun">
+                      <div>
+                        <label className={labelClass}>
+                          ID Pegawai <span className="text-red-500">*</span>
+                        </label>
                         <input
-                          type="date"
-                          name="tanggal_keluar"
-                          value={formData.tanggal_keluar}
+                          type="number"
+                          name="id"
+                          value={formData.id}
                           onChange={handleChange}
-                          className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          required
+                          placeholder="Contoh: 101"
+                          disabled={isEditing}
+                          className={`${inputClass} ${isEditing ? 'bg-gray-100 cursor-not-allowed' : ''}`}
                         />
-                        <button
-                          type="button"
-                          onClick={() => setFormData((previous) => ({ ...previous, tanggal_keluar: '' }))}
-                          disabled={!formData.tanggal_keluar}
-                          className="px-3 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50"
-                        >
-                          Hapus
-                        </button>
                       </div>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Isi jika pegawai sudah resign
-                      </p>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Divisi <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        name="divisi"
-                        value={formData.divisi}
-                        onChange={handleChange}
-                        required
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Jabatan <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        name="jabatan"
-                        value={formData.jabatan}
-                        onChange={handleChange}
-                        required
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Tower <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        name="tower"
-                        value={formData.tower}
-                        onChange={handleChange}
-                        required
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      >
-                        <option value="">-- Pilih Tower --</option>
-                        <option value="Eiffel">Eiffel</option>
-                        <option value="Liberty">Liberty</option>
-                      </select>
-                    </div>
-
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Keterangan</label>
-                      <textarea
-                        name="keterangan"
-                        value={formData.keterangan}
-                        onChange={handleChange}
-                        rows={3}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
-
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Tanda Tangan Digital
-                      </label>
-                      
-                      {ttdPreview ? (
-                        <div className="relative inline-block">
-                          <img 
-                            src={ttdPreview} 
-                            alt="TTD Preview" 
-                            className="w-48 h-32 object-contain border-2 border-gray-300 rounded-lg bg-gray-50 p-2"
+                      <div>
+                        <label className={labelClass}>
+                          Nama <span className="text-red-500">*</span>
+                        </label>
+                        <input type="text" name="name" value={formData.name} onChange={handleChange} required className={inputClass} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className={labelClass}>
+                          Email <span className="text-red-500">*</span>
+                        </label>
+                        <input type="email" name="email" value={formData.email} onChange={handleChange} required className={inputClass} />
+                      </div>
+                      <div>
+                        <label className={labelClass}>
+                          Password {!isEditing && <span className="text-red-500">*</span>}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showEmployeePassword ? 'text' : 'password'}
+                            name="password"
+                            value={formData.password}
+                            onChange={handleChange}
+                            required={!isEditing}
+                            minLength={8}
+                            placeholder={isEditing ? 'Kosongkan jika tidak diubah' : 'Minimal 8 karakter'}
+                            className={`${inputClass} pr-10`}
                           />
                           <button
                             type="button"
-                            onClick={removeTtd}
-                            className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 transition"
+                            onClick={() => setShowEmployeePassword(!showEmployeePassword)}
+                            aria-label={showEmployeePassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                           >
-                            <X size={16} />
+                            {showEmployeePassword ? <EyeOff size={16} /> : <Eye size={16} />}
                           </button>
                         </div>
-                      ) : (
-                        <div className="flex items-center gap-4">
-                          <label className="flex items-center gap-2 px-4 py-2 bg-gray-100 border border-gray-300 rounded-lg cursor-pointer hover:bg-gray-200 transition">
-                            <Upload size={18} />
-                            <span className="text-sm">Upload TTD</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={handleFileChange}
-                              className="hidden"
-                            />
-                          </label>
-                          <span className="text-xs text-gray-500">Max 2MB (JPG, PNG)</span>
+                      </div>
+                      <div>
+                        <label className={labelClass}>
+                          Konfirmasi Password {!isEditing && <span className="text-red-500">*</span>}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showEmployeePasswordConfirmation ? 'text' : 'password'}
+                            name="password_confirmation"
+                            value={formData.password_confirmation}
+                            onChange={handleChange}
+                            required={!isEditing || Boolean(formData.password)}
+                            minLength={8}
+                            placeholder={isEditing ? 'Isi jika mengubah password' : 'Ulangi password'}
+                            className={`${inputClass} pr-10`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowEmployeePasswordConfirmation(!showEmployeePasswordConfirmation)}
+                            aria-label={showEmployeePasswordConfirmation ? 'Sembunyikan konfirmasi password' : 'Tampilkan konfirmasi password'}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                          >
+                            {showEmployeePasswordConfirmation ? <EyeOff size={16} /> : <Eye size={16} />}
+                          </button>
                         </div>
-                      )}
+                      </div>
+                      <div className="sm:col-span-2">
+                        <span className={labelClass}>Status Pegawai</span>
+                        <label className="flex items-center justify-between gap-3 h-[42px] px-3 border border-gray-300 rounded-lg cursor-pointer">
+                          <span className="text-sm text-gray-700">{formData.active ? 'Aktif' : 'Tidak aktif'}</span>
+                          <input
+                            type="checkbox"
+                            name="active"
+                            checked={formData.active}
+                            onChange={handleChange}
+                            className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                        </label>
+                      </div>
+                    </FormSection>
                     </div>
 
-                    <div className="col-span-2">
-                      <label className="flex items-center">
-                        <input
-                          type="checkbox"
-                          name="active"
-                          checked={formData.active}
-                          onChange={handleChange}
-                          className="mr-2"
+                    <div data-tab="jabatan" hidden={formTab !== 'jabatan'} className="space-y-7">
+                    <FormSection title="Role Akses">
+                      <div className="sm:col-span-2">
+                        <label className={labelClass}>
+                          Role <span className="text-red-500">*</span>
+                        </label>
+                        <RoleDropdown
+                          options={withCurrent(roleOptions, (formData.role || '').toLowerCase())}
+                          selected={selectedRoles}
+                          primary={(formData.role || '').toLowerCase()}
+                          onToggle={toggleRole}
                         />
-                        <span className="text-sm font-medium text-gray-700">Status Aktif</span>
-                      </label>
+                        <p className={hintClass}>Bisa memilih lebih dari satu role.{isExecutive && ' Eksekutif tidak perlu mengisi data kerja.'}</p>
+                      </div>
+                    </FormSection>
+
+                    <FormSection title="Jabatan & Divisi">
+                      <div className="sm:col-span-2">
+                        <div className="border border-gray-200 rounded-xl overflow-hidden">
+                          <div className={`hidden sm:grid ${assignmentGrid} px-3 py-2 bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-500 uppercase tracking-wide`}>
+                            <span>Jabatan</span>
+                            <span>Divisi</span>
+                            {levelFlags.map(([key, label]) => <span key={key} className="text-center">{label}</span>)}
+                            <span className="sr-only">Aksi</span>
+                          </div>
+                          <div className="divide-y divide-gray-100">
+                            {assignmentRows.map((row, index) => (
+                              <div key={index} className={`grid grid-cols-1 gap-2 sm:gap-3 ${assignmentGrid} sm:items-center p-3`}>
+                                {['jabatan', 'divisi'].map((field) => (
+                                  <select
+                                    key={field}
+                                    value={row[field]}
+                                    onChange={(e) => updateAssignment(index, field, e.target.value)}
+                                    required
+                                    aria-label={`${field === 'jabatan' ? 'Jabatan' : 'Divisi'} baris ${index + 1}`}
+                                    className={inputClass}
+                                  >
+                                    <option value="">-- Pilih {field === 'jabatan' ? 'Jabatan' : 'Divisi'} --</option>
+                                    {withCurrent(field === 'jabatan' ? jabatanOptions : divisiOptions, row[field]).map((name) => (
+                                      <option key={name} value={name}>{name}</option>
+                                    ))}
+                                  </select>
+                                ))}
+                                <div className="flex items-center gap-5 sm:contents">
+                                  {levelFlags.map(([key, label]) => (
+                                    <label key={key} className="flex items-center sm:justify-center gap-2 text-sm text-gray-700">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(row[key])}
+                                        onChange={(e) => toggleLevel(index, key, e.target.checked)}
+                                        aria-label={`${label} baris ${index + 1}`}
+                                        className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                      />
+                                      <span className="sm:hidden">{label}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                                <div className="flex sm:justify-center">
+                                  {index === 0 ? (
+                                    <span className="px-2 py-0.5 rounded-md bg-gray-100 text-xs font-medium text-gray-500">Utama</span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => removePosition(index - 1)}
+                                      aria-label={`Hapus jabatan baris ${index + 1}`}
+                                      title="Hapus"
+                                      className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50"
+                                    >
+                                      <Trash2 size={16} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={addPosition}
+                            className="w-full flex items-center justify-center gap-1.5 px-3 py-2.5 border-t border-dashed border-gray-300 text-sm font-semibold text-blue-600 hover:bg-blue-50"
+                          >
+                            <Plus size={16} /> Tambah jabatan
+                          </button>
+                        </div>
+                        <p className={hintClass}>Daftar pilihan dikelola di halaman Role &amp; Akses.</p>
+                      </div>
+                    </FormSection>
+                    </div>
+
+                    {!isExecutive && (
+                    <div data-tab="kerja" hidden={formTab !== 'kerja'}>
+                    <FormSection title="Data Kerja">
+                      <div>
+                        <label className={labelClass}>
+                          Tanggal Mulai Kerja (TMK) <span className="text-red-500">*</span>
+                        </label>
+                        <input type="date" name="tmk" value={formData.tmk} onChange={handleChange} required className={inputClass} />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Tanggal Keluar (Opsional)</label>
+                        <div className="flex gap-2">
+                          <input type="date" name="tanggal_keluar" value={formData.tanggal_keluar} onChange={handleChange} className={`${inputClass} min-w-0 flex-1`} />
+                          <button
+                            type="button"
+                            onClick={() => setFormData((previous) => ({ ...previous, tanggal_keluar: '' }))}
+                            disabled={!formData.tanggal_keluar}
+                            className="px-3 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                        <p className={hintClass}>Isi jika pegawai sudah resign.</p>
+                      </div>
+                      <div>
+                        <label className={labelClass}>
+                          Tower <span className="text-red-500">*</span>
+                        </label>
+                        <select name="tower" value={formData.tower} onChange={handleChange} required className={inputClass}>
+                          <option value="">-- Pilih Tower --</option>
+                          <option value="Eiffel">Eiffel</option>
+                          <option value="Liberty">Liberty</option>
+                        </select>
+                      </div>
+                    </FormSection>
+                    </div>
+                    )}
+
+                    <div data-tab="lainnya" hidden={formTab !== 'lainnya'}>
+                    <FormSection title="Lainnya">
+                      <div>
+                        <label className={labelClass}>Keterangan</label>
+                        <textarea name="keterangan" value={formData.keterangan} onChange={handleChange} rows={5} className={inputClass} />
+                      </div>
+                      <div>
+                        <span className={labelClass}>Tanda Tangan Digital</span>
+                        {ttdPreview ? (
+                          <div className="relative">
+                            <img src={ttdPreview} alt="TTD Preview" className="w-full h-32 object-contain border border-gray-300 rounded-lg bg-gray-50 p-2" />
+                            <button
+                              type="button"
+                              onClick={removeTtd}
+                              aria-label="Hapus tanda tangan"
+                              className="absolute top-2 right-2 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 transition"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        ) : (
+                          <label className="flex flex-col items-center justify-center gap-1 h-32 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer text-gray-500 hover:border-blue-400 hover:bg-blue-50 transition">
+                            <Upload size={20} />
+                            <span className="text-sm font-medium">Upload TTD</span>
+                            <span className="text-xs">Maks. 2MB (JPG, PNG)</span>
+                            <input type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+                          </label>
+                        )}
+                      </div>
+                    </FormSection>
                     </div>
                   </div>
 
-                  <div className="mt-6 flex gap-3 justify-end">
+                  <div className="flex gap-3 justify-end px-5 sm:px-6 py-4 border-t border-gray-200 bg-gray-50">
                     <button
                       type="button"
                       onClick={closeModal}
-                      className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 transition"
+                      className="px-4 py-2 text-sm font-semibold bg-white border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-100 transition"
                     >
                       Batal
                     </button>
                     <button
                       type="submit"
                       disabled={isSubmittingForm}
-                      className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition disabled:opacity-50"
+                      className="px-5 py-2 text-sm font-semibold bg-blue-600 text-white rounded-lg shadow-sm hover:bg-blue-700 transition disabled:opacity-50"
                     >
-                      {isSubmittingForm ? 'Menyimpan...' : isEditing ? 'Update' : 'Simpan'}
+                      {isSubmittingForm ? 'Menyimpan...' : isEditing ? 'Simpan Perubahan' : 'Simpan Pegawai'}
                     </button>
                   </div>
                 </form>

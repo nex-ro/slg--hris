@@ -3,6 +3,7 @@
   import LayoutTemplate from '@/Layouts/LayoutTemplate';
   import { usePage, router, Head } from '@inertiajs/react'; // Tambahkan router
   import { toast } from 'react-toastify';
+import { confirmToast } from '../../../utils/dialog';
   import 'react-toastify/dist/ReactToastify.css';
 
   function KeluarKantor() {
@@ -22,7 +23,8 @@
     const { auth } = usePage().props;
     const currentUser = auth?.user || auth; 
     const [loadingOverlay, setLoadingOverlay] = useState(false);
-    const isHead = currentUser?.role === 'head';
+    const hasHrdRole = (auth?.roles || []).some((r) => r === 'hrd' || r === 'admin');
+    const isHead = (auth?.roles || []).includes('head') && !hasHrdRole;
     const [searchDiketahui, setSearchDiketahui] = useState('');
     const [showDiketahuiDropdown, setShowDiketahuiDropdown] = useState(false);
     const [filteredHeads, setFilteredHeads] = useState([]);
@@ -86,7 +88,9 @@
   // Check apakah user bisa approve sebagai HRD
   const canApproveAsHRD = (item) => {
     if (!currentUser) return false;
-    return currentUser.role === 'hrd' && 
+    // HRD tidak memproses izinnya sendiri (kecuali admin)
+    const milikSendiri = String(item.uid) === String(currentUser.id) && !(auth?.roles || []).includes('admin');
+    return hasHrdRole && !milikSendiri &&
           item.status_disetujui === null &&
           item.status_diketahui === 'Disetujui'; 
   };
@@ -592,6 +596,70 @@ const getSelectedHeadName = () => {
       return styles[status] || 'bg-gray-100 text-gray-800 border-gray-300';
     };
 
+    // Keyboard shortcut Enter (Yes) dan Escape (No/Keluar) untuk SEMUA modal
+    useEffect(() => {
+      const handleKeyDown = (e) => {
+        // Jika sedang loading, jangan proses keydown
+        if (loadingOverlay) return;
+
+        // 1. Modal Approval (Setujui)
+        if (showApprovalModal) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setShowApprovalModal(false);
+            setApprovalNote('');
+          } else if (e.key === 'Enter') {
+            if (e.shiftKey && e.target.tagName === 'TEXTAREA') return;
+            e.preventDefault();
+            confirmApproval();
+          }
+          return;
+        }
+
+        // 2. Modal Reject (Tolak)
+        if (showRejectModal) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setShowRejectModal(false);
+            setRejectReason('');
+          } else if (e.key === 'Enter') {
+            if (e.shiftKey && e.target.tagName === 'TEXTAREA') return;
+            if (rejectReason.trim()) {
+              e.preventDefault();
+              confirmReject();
+            }
+          }
+          return;
+        }
+
+        // 3. Modal Detail Perizinan
+        if (showDetailModal) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setShowDetailModal(false);
+          }
+          return;
+        }
+
+        // 4. Modal Tambah Perizinan Baru
+        if (showAddModal) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setShowAddModal(false);
+            resetForm();
+          }
+          return;
+        }
+      };
+
+      if (showApprovalModal || showRejectModal || showDetailModal || showAddModal) {
+        window.addEventListener('keydown', handleKeyDown);
+      }
+      return () => {
+        window.removeEventListener('keydown', handleKeyDown);
+      };
+    }, [showApprovalModal, showRejectModal, showDetailModal, showAddModal, rejectReason, approvalNote, loadingOverlay, selectedPerizinan]);
+
     const handleApprove = (perizinan) => {
       setSelectedPerizinan(perizinan);
       setShowApprovalModal(true);
@@ -611,7 +679,7 @@ const getSelectedHeadName = () => {
   const confirmApproval = () => {
     setLoadingOverlay(true);
     
-    const isHRD = currentUser.role === 'hrd';
+    const isHRD = hasHrdRole;
     const message = isHRD 
       ? 'Perizinan berhasil disetujui!' 
       : 'Perizinan berhasil diterima!';
@@ -667,7 +735,7 @@ const getSelectedHeadName = () => {
 
 
   const handleDelete = async (id) => {
-    if (!confirm('Apakah Anda yakin ingin menghapus data perizinan ini?')) {
+    if (!await confirmToast('Apakah Anda yakin ingin menghapus data perizinan ini?')) {
       return;
     }
 
@@ -1048,7 +1116,7 @@ const getSelectedHeadName = () => {
                                   </button>
                                 </div>
                               )}
-                                  {currentUser.role === 'hrd' && 
+                                  {hasHrdRole && 
       item.status_disetujui === null && 
       item.status_diketahui !== 'Disetujui' && (
         <div className="mt-2 pt-2 border-t border-gray-100">

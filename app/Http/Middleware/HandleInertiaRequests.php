@@ -29,13 +29,38 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $user = $request->user();
+        $roles = [];
+        $permissions = [];
+
+        if ($user) {
+            try {
+                $roles = $user->roleNames();
+                $permissions = $user->getAllPermissions()->pluck('name')->toArray();
+            } catch (\Throwable $e) {
+                // Fallback aman jika tabel Spatie belum dimigrasi
+                $roles = $user->role ? [strtolower($user->role)] : [];
+            }
+        }
+
+        $headDivisions = [];
+        if ($user) {
+            try {
+                $headDivisions = $user->headDivisions();
+            } catch (\Throwable $e) {
+                // Fallback aman jika tabel head_divisions belum dimigrasi
+            }
+        }
+
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $request->user(),
+                'user' => $user,
+                'roles' => $roles,
+                'permissions' => $permissions,
+                'head_divisions' => $headDivisions,
             ],
-                        'csrf_token' => csrf_token(),
-
+            'csrf_token' => csrf_token(),
         ];
     }
 }

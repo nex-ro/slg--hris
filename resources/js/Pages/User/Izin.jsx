@@ -4,6 +4,7 @@ import { FileText, Clock, CheckCircle, XCircle, AlertCircle, Plus ,UserCheck ,Se
 import LayoutTemplate from "@/Layouts/LayoutTemplate";
 import { usePage } from '@inertiajs/react';
 import { toast } from 'react-toastify';
+import { confirmToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
 
 function Izin({ heads, perizinans, pendingApprovals }) {
@@ -401,8 +402,8 @@ const getDurationInfo = (jamKeluar, jamKembali) => {
     });
   };
 
-const handleDelete = (id) => {
-  if (confirm('Yakin ingin membatalkan pengajuan ini?')) {
+const handleDelete = async (id) => {
+  if (await confirmToast('Yakin ingin membatalkan pengajuan ini?')) {
     setLoadingOverlay(true);
     
     router.delete(route('izin.destroy', id), {
@@ -430,6 +431,52 @@ const handleDelete = (id) => {
     setApprovalAction(action);
     setIsApprovalModalOpen(true);
   };
+    // Keyboard shortcut Enter (Yes) & Escape (No/Batal/Keluar) untuk SEMUA Modal
+    useEffect(() => {
+      const handleKeyDown = (e) => {
+        if (loadingOverlay) return;
+
+        // 1. Modal Approval (Setujui / Tolak)
+        if (isApprovalModalOpen) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setIsApprovalModalOpen(false);
+          } else if (e.key === 'Enter') {
+            if (e.shiftKey && e.target.tagName === 'TEXTAREA') return;
+            if (approvalAction === 'reject' && !catatan.trim()) return;
+            e.preventDefault();
+            submitApproval();
+          }
+          return;
+        }
+
+        // 2. Modal Create (Tambah Pengajuan Izin)
+        if (isCreateModalOpen) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setIsCreateModalOpen(false);
+          }
+          return;
+        }
+
+        // 3. Modal Edit (Edit Pengajuan Izin)
+        if (isEditModalOpen) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setIsEditModalOpen(false);
+          }
+          return;
+        }
+      };
+
+      if (isApprovalModalOpen || isCreateModalOpen || isEditModalOpen) {
+        window.addEventListener('keydown', handleKeyDown);
+      }
+      return () => {
+        window.removeEventListener('keydown', handleKeyDown);
+      };
+    }, [isApprovalModalOpen, isCreateModalOpen, isEditModalOpen, approvalAction, catatan, loadingOverlay, selectedApproval]);
+
     const submitApproval = () => {
   if (!selectedApproval) return;
 

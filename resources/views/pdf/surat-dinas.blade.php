@@ -123,6 +123,15 @@
             height: 26mm;
             vertical-align: bottom;
             text-align: center;
+            padding: 3px 4px;
+        }
+        .sig-ttd-img {
+            max-width: 34mm;
+            max-height: 17mm;
+            display: block;
+            margin: 0 auto 2px auto;
+        }
+        .sig-person-name {
             text-decoration: underline;
         }
         .main-table .sig-role {
@@ -179,7 +188,11 @@
 <body>
 
     @php
-        $isHead = strtolower(trim($surat->jabatan ?? '')) === 'head';
+        $flow = app(\App\Services\DinasApproval::class);
+        $isHead = $flow->isHeadLetter($surat);
+        $steps = $flow->steps($surat);
+        $signer = fn ($slot) => ($steps[$slot]['nama'] ?? null) ?: '( .................... )';
+        $hrdJabatan = \App\Models\Setting::getValue('dinas_ttd_hrd_jabatan', 'Head Of IAD & HRD');
         $tanggalBerangkatFormatted = $surat->tanggal_berangkat ? \Carbon\Carbon::parse($surat->tanggal_berangkat)->translatedFormat('d F Y') : '-';
 
         if ($surat->keterangan_kembali === 'Selesai' || !$surat->tanggal_kembali) {
@@ -329,16 +342,36 @@
                     <td class="sig-head" colspan="2">Diperiksa/ Diketahui oleh,</td>
                 </tr>
                 <tr>
-                    <td class="sig-name">{{ $surat->nama_lengkap }}</td>
-                    <td class="sig-name">{{ $surat->pemberi_tugas ?: '( .................... )' }}</td>
-                    <td class="sig-name">{{ $surat->disetujui_oleh_nama ?: 'Jupiter' }}</td>
-                    <td class="sig-name">Wagimin</td>
+                    <td class="sig-name">
+                        @if(!empty($userTtd))
+                            <img src="{{ $userTtd }}" alt="TTD Pemohon" class="sig-ttd-img">
+                        @endif
+                        <div class="sig-person-name">{{ $surat->nama_lengkap }}</div>
+                    </td>
+                    <td class="sig-name">
+                        @if(!empty($atasanTtd))
+                            <img src="{{ $atasanTtd }}" alt="TTD Atasan" class="sig-ttd-img">
+                        @endif
+                        <div class="sig-person-name">{{ $signer('atasan') }}</div>
+                    </td>
+                    <td class="sig-name">
+                        @if(!empty($hrdTtd))
+                            <img src="{{ $hrdTtd }}" alt="TTD HRD" class="sig-ttd-img">
+                        @endif
+                        <div class="sig-person-name">{{ $signer('hrd') }}</div>
+                    </td>
+                    <td class="sig-name">
+                        @if(!empty($financeTtd))
+                            <img src="{{ $financeTtd }}" alt="TTD Finance" class="sig-ttd-img">
+                        @endif
+                        <div class="sig-person-name">{{ $signer('finance') }}</div>
+                    </td>
                 </tr>
                 <tr>
                     <td class="sig-role">User</td>
-                    <td class="sig-role">Head Divisi</td>
-                    <td class="sig-role">{{ $surat->disetujui_oleh_jabatan ?: 'Head Of IAD & HRD' }}</td>
-                    <td class="sig-role">Head Of Finance,<br>Accounting &amp; Tax</td>
+                    <td class="sig-role">{{ $flow->atasanTitle($surat) }}</td>
+                    <td class="sig-role">{{ $hrdJabatan }}</td>
+                    <td class="sig-role">{!! nl2br(e(\App\Models\Setting::getValue('dinas_ttd_finance_jabatan', "Head Of Finance,\nAccounting & Tax"))) !!}</td>
                 </tr>
             @else
                 {{-- ======== FORMAT 2 : HEAD ======== --}}
@@ -348,15 +381,35 @@
                     <td class="sig-head">Disetujui oleh,</td>
                 </tr>
                 <tr>
-                    <td class="sig-name">{{ $surat->nama_lengkap }}</td>
-                    <td class="sig-name">{{ $surat->disetujui_oleh_nama ?: 'Jupiter' }}</td>
-                    <td class="sig-name">Wagimin</td>
-                    <td class="sig-name">Holy</td>
+                    <td class="sig-name">
+                        @if(!empty($userTtd))
+                            <img src="{{ $userTtd }}" alt="TTD Pemohon" class="sig-ttd-img">
+                        @endif
+                        <div class="sig-person-name">{{ $surat->nama_lengkap }}</div>
+                    </td>
+                    <td class="sig-name">
+                        @if(!empty($hrdTtd))
+                            <img src="{{ $hrdTtd }}" alt="TTD HRD" class="sig-ttd-img">
+                        @endif
+                        <div class="sig-person-name">{{ $signer('hrd') }}</div>
+                    </td>
+                    <td class="sig-name">
+                        @if(!empty($financeTtd))
+                            <img src="{{ $financeTtd }}" alt="TTD Finance" class="sig-ttd-img">
+                        @endif
+                        <div class="sig-person-name">{{ $signer('finance') }}</div>
+                    </td>
+                    <td class="sig-name">
+                        @if(!empty($direksiTtd))
+                            <img src="{{ $direksiTtd }}" alt="TTD Direksi" class="sig-ttd-img">
+                        @endif
+                        <div class="sig-person-name">{{ $signer('direksi') }}</div>
+                    </td>
                 </tr>
                 <tr>
                     <td class="sig-role">User/Head Divisi</td>
-                    <td class="sig-role">{{ $surat->disetujui_oleh_jabatan ?: 'Head Of IAD & HRD' }}</td>
-                    <td class="sig-role">Head Of Finance,<br>Accounting &amp; Tax</td>
+                    <td class="sig-role">{{ $hrdJabatan }}</td>
+                    <td class="sig-role">{!! nl2br(e(\App\Models\Setting::getValue('dinas_ttd_finance_jabatan', "Head Of Finance,\nAccounting & Tax"))) !!}</td>
                     <td class="sig-role">Direksi</td>
                 </tr>
             @endif

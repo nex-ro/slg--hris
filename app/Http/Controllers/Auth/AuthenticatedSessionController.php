@@ -28,15 +28,7 @@ class AuthenticatedSessionController extends Controller
     
     $user = auth()->user();
     
-    $dashboardRoute = match($user->role) {
-        'hrd' => 'hrd.dashboard',
-        'head' => 'head.dashboard', 
-        'pegawai' => 'dashboard',
-        'eksekutif' => 'head.dashboard',
-        'it' => 'head.dashboard',
-        'site' => 'dashboard', 
-        default => 'dashboard' 
-    };
+    $dashboardRoute = $user->homeRouteName();
     
     return redirect()->intended(route($dashboardRoute, absolute: false)); 
 }

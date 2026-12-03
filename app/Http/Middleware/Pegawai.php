@@ -20,7 +20,8 @@ class Pegawai
             return redirect('/');
         }
 
-        if (Auth::user()->role != 'pegawai') {
+        // Head juga pegawai: perlu halaman cuti, izin, dan sakit miliknya sendiri
+        if (!Auth::user()->hasAnyRoleName(['admin', 'pegawai', 'head', 'atasan', 'eksekutif', 'it']) && !Auth::user()->isHead()) {
             return redirect('/');
         }
         return $next($request);

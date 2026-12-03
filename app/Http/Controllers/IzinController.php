@@ -22,7 +22,7 @@ class IzinController extends Controller
 {
 public function index()
 {
-    $heads = User::select('id', 'name', 'jabatan', 'email', 'role')
+    $heads = User::select('id', 'name', 'jabatan', 'role')
         ->where('id', '!=', Auth::id())
         ->where('active', true)
         ->whereNull('tanggal_keluar')
@@ -53,9 +53,6 @@ public function index()
         'heads' => $heads,
         'perizinans' => $perizinans,
         'pendingApprovals' => $pendingApprovals,
-        'auth' => [
-            'user' => Auth::user()
-        ]
     ]);
 }
 
@@ -128,9 +125,6 @@ public function getHeads()
         'perizinans' => $perizinans,
         'stats' => $stats,
         'filters' => $request->only(['status', 'type', 'search']),
-        'auth' => [
-            'user' => Auth::user()
-        ]
     ]);
 }
 
@@ -282,7 +276,7 @@ private function updateKehadiranIzin($perizinan)
             ])->findOrFail($id);
 
             // Check authorization for user role
-            if (Auth::user()->role !== 'hrd' && Auth::user()->role !== 'admin') {
+            if (!Auth::user()->hasAnyRoleName(['hrd', 'admin'])) {
                 if ($perizinan->uid !== Auth::id()) {
                     return response()->json([
                         'success' => false,
@@ -406,7 +400,7 @@ private function updateKehadiranIzin($perizinan)
     try {
         $perizinan = Perizinan::findOrFail($id);
 
-        if (Auth::user()->role === 'hrd' || Auth::user()->role === 'admin') {
+        if (Auth::user()->hasAnyRoleName(['hrd', 'admin'])) {
             $perizinan->delete();
             return redirect()->route('')
                 ->with('success', 'Data perizinan berhasil dihapus!');
@@ -434,8 +428,13 @@ public function approve(Request $request, $id)
         $currentUser = Auth::user();
         $oldStatus = $perizinan->status;
 
-        $isHRD = $currentUser->role === 'hrd';
+        $isHRD = $currentUser->hasAnyRoleName(['admin', 'hrd']);
         $isTargetUser = $perizinan->uid_diketahui == $currentUser->id;
+
+        // Tidak ada yang memproses izinnya sendiri (kecuali admin)
+        if ((int) $perizinan->uid === (int) $currentUser->id && !$currentUser->isAdmin()) {
+            return back()->with('error', 'Anda tidak dapat menyetujui pengajuan izin milik sendiri. Minta HRD lain atau admin.');
+        }
 
         if (!$isHRD && !$isTargetUser) {
             return back()->with('error', 'Anda tidak memiliki akses untuk menyetujui perizinan ini');
@@ -498,6 +497,15 @@ public function approve(Request $request, $id)
 
 public function generatePdf($id)
 {
+        $izin = Perizinan::findOrFail($id);
+        $viewer = Auth::user();
+        abort_unless(
+            collect([$izin->uid_diketahui, $izin->uid_disetujui])->filter()->contains(fn ($uid) => (int) $uid === (int) $viewer->id)
+                || $viewer->canViewRecordsOf(\App\Models\User::find($izin->uid)),
+            403,
+            'Anda tidak berhak membuka dokumen izin ini.'
+        );
+
     try {
         $perizinan = Perizinan::with([
             'user:id,name,email,jabatan,divisi,ttd,tmk',
@@ -607,8 +615,13 @@ public function reject(Request $request, $id)
         $currentUser = Auth::user();
 
         // Check authorization
-        $isHRD = $currentUser->role === 'hrd';
+        $isHRD = $currentUser->hasAnyRoleName(['admin', 'hrd']);
         $isTargetUser = $perizinan->uid_diketahui == $currentUser->id;
+
+        // Tidak ada yang memproses izinnya sendiri (kecuali admin)
+        if ((int) $perizinan->uid === (int) $currentUser->id && !$currentUser->isAdmin()) {
+            return back()->with('error', 'Anda tidak dapat menolak pengajuan izin milik sendiri. Minta HRD lain atau admin.');
+        }
 
         if (!$isHRD && !$isTargetUser) {
             return back()->with('error', 'Anda tidak memiliki akses untuk menolak perizinan ini');
@@ -711,7 +724,7 @@ private function queueStatusNotificationToPegawai(Perizinan $perizinan): void
 private function queueNotificationToAllHrd(Perizinan $perizinan): void
 {
     try {
-        $hrdEmails = User::where('role', 'hrd')
+        $hrdEmails = User::withAnyRoleName('hrd')
             ->where('active', 1)
             ->whereNull('tanggal_keluar')
             ->whereNotNull('email')

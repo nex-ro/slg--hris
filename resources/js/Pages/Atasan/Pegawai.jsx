@@ -117,7 +117,7 @@ const fetchData = async (page = 1) => {
     params.append('sortDirection', sorting[0]?.desc ? 'desc' : 'asc');
     params.append('page', page);
 
-    const response = await fetch(`/api/pegawai?${params.toString()}`, {
+    const response = await fetch(`/head/api/pegawai?${params.toString()}`, {
       headers: {
         'Accept': 'application/json',
         'X-Requested-With': 'XMLHttpRequest'

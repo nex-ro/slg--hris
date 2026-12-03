@@ -7,12 +7,13 @@ import {
   ArrowDownRight, User, MapPin, Info, Trash2, Plus, Paperclip, CheckCircle2, XCircle
 } from 'lucide-react';
 import { toast, ToastContainer } from 'react-toastify';
+import { confirmToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
 
 export default function ClaimDinas({ klaimList = [] }) {
   const { auth = {} } = usePage().props;
   const user = auth.user || {};
-  const isHrdOrAdmin = user.role === 'hrd' || user.role === 'admin';
+  const isHrdOrAdmin = (auth.roles || []).some((r) => r === 'hrd' || r === 'admin');
 
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
@@ -102,8 +103,8 @@ export default function ClaimDinas({ klaimList = [] }) {
     });
   };
 
-  const handleDelete = (id) => {
-    if (confirm('Apakah Anda yakin ingin menghapus data pengajuan claim dinas ini?')) {
+  const handleDelete = async (id) => {
+    if (await confirmToast('Apakah Anda yakin ingin menghapus data pengajuan claim dinas ini?')) {
       router.delete(route('dinas-luar.claim.destroy', id), {
         onSuccess: () => {
           toast.success('Data klaim dinas berhasil dihapus!');

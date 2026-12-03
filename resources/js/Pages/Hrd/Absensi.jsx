@@ -4,6 +4,7 @@ import LayoutTemplate from '@/Layouts/LayoutTemplate';
 import ManualInputModal from '@/Layouts/ManualInputModal';
 import { Head } from '@inertiajs/react';
 import { toast } from 'react-toastify';
+import { alertToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
 function Absensi() {
   const [selectedDate, setSelectedDate] = useState(new Date());
@@ -472,12 +473,23 @@ const handleStatusChange = async (kehadiranId, newStatus, userData = null, tangg
   const karyawanHadir = getAllKaryawanHadir();
   
   if (karyawanHadir.length === 0) {
-    alert('Tidak ada karyawan yang hadir untuk dicetak');
+    alertToast('Tidak ada karyawan yang hadir untuk dicetak', 'warning');
     return;
   }
   
-  const allUserIds = karyawanHadir.map(k => k.user?.id || k.uid).filter(id => id);
-  setTempSelectedYangMakan(allUserIds);
+  // Status yang secara default TIDAK MAKAN: FP Tidak Ter-Record (fp-tr), Izin Setengah Hari (p2), Cuti Setengah Hari (c2)
+  const defaultTidakMakanStatuses = ['fp-tr', 'p2', 'c2'];
+  
+  // Karyawan selain status di atas akan diceklis (makan) secara default
+  const defaultYangMakanIds = karyawanHadir
+    .filter(k => {
+      const st = (k.status || '').toLowerCase().trim();
+      return !defaultTidakMakanStatuses.includes(st);
+    })
+    .map(k => k.user?.id || k.uid)
+    .filter(id => id);
+
+  setTempSelectedYangMakan(defaultYangMakanIds);
   setShowYangMakanModal(true);
 };
 
@@ -691,7 +703,7 @@ const ModalYangMakan = () => {
                         </h4>
                         <div className="flex items-center gap-2">
                           <p className="text-xs text-gray-500">
-                            {item.tower || 'Tower'} • ID: {userId || '-'}
+                            {item.tower || 'Tower'} • ID: {userId || '-'} • <span className="font-medium text-gray-700 uppercase">{item.status || '-'}</span>
                           </p>
                           <span className={`text-xs font-bold px-2 py-0.5 rounded ${
                             isMakan 

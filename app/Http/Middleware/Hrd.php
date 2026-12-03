@@ -20,8 +20,9 @@ class Hrd
             return redirect('/');
         }
 
-        $role = strtolower(Auth::user()->role ?? '');
-        if (!in_array($role, ['hrd', 'head', 'eksekutif', 'it'], true)) {
+        $user = Auth::user();
+        // Head tidak termasuk: persetujuan head lewat route tersendiri
+        if (!$user->hasAnyRoleName(['admin', 'hrd', 'eksekutif', 'it'])) {
             return redirect('/');
         }
         return $next($request);

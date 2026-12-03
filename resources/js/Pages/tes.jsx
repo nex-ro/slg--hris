@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { FileText, Download, ChevronRight, ChevronLeft } from 'lucide-react';
 import LayoutTemplate from '@/Layouts/LayoutTemplate';
 import { router } from '@inertiajs/react';
+import { alertToast } from '../utils/dialog';
 
 export default function Tes() {
   const [currentPage, setCurrentPage] = useState(1);
@@ -90,12 +91,12 @@ export default function Tes() {
     
     router.post('/dokumen/file-resign', formData, {
       onSuccess: () => {
-        alert('Form berhasil disubmit! Klik Export PDF untuk download.');
+        alertToast('Form berhasil disubmit! Klik Export PDF untuk download.', 'success');
         setLoading(false);
       },
       onError: (errors) => {
         console.error('Error:', errors);
-        alert('Terjadi kesalahan saat submit form');
+        alertToast('Terjadi kesalahan saat submit form', 'error');
         setLoading(false);
       }
     });
@@ -113,7 +114,7 @@ export default function Tes() {
       },
       onError: (errors) => {
         console.error('Error:', errors);
-        alert('Terjadi kesalahan saat submit form');
+        alertToast('Terjadi kesalahan saat submit form', 'error');
         setLoading(false);
       }
     });

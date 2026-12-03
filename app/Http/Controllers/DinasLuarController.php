@@ -4,6 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\SuratDinas;
 use App\Models\User;
+use App\Models\Setting;
+use App\Models\Kehadiran;
+use App\Models\Holiday;
+use Carbon\Carbon;
+use App\Services\DinasApproval;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\Auth;
@@ -12,6 +18,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Log;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Mail\SuratDinasDiajukan;
+use App\Mail\SuratDinasPemohon;
 use App\Mail\StatusSuratDinasDiupdate;
 use App\Models\KlaimDinas;
 use App\Models\KlaimDinasItem;
@@ -29,40 +36,86 @@ class DinasLuarController extends Controller
     public function pengajuan(Request $request)
     {
         $user = Auth::user();
-        $userRole = strtolower($user->role ?? '');
 
-        // Ambil riwayat pengajuan surat dinas dengan relasi user dan approver
-        $query = SuratDinas::with(['user', 'approver']);
+        // Ambil riwayat pengajuan surat dinas dengan relasi user, pemberi tugas, approver atasan, dan approver HRD
+        $flow = app(DinasApproval::class);
+        $query = SuratDinas::with(['user.roles', 'user.positions', 'approver', 'pemberiTugasUser', 'atasanApprover', 'approvals']);
 
-        // Jika Pegawai: hanya tampilkan pengajuan miliknya sendiri
-        if (in_array($userRole, ['pegawai', 'karyawan', 'employee', 'site'])) {
-            $query->where('uid', $user->id);
+        // Dibatasi hanya jika tidak punya role yang boleh melihat semua data
+        $limited = !array_diff($user->roleNames(), ['pegawai', 'karyawan', 'employee', 'site', 'head', 'atasan'])
+            && !$flow->isFinalApprover($user);
+        $headDivisions = $user->headDivisions();
+
+        // Jika Pegawai: tampilkan pengajuan miliknya sendiri atau yang menugaskan dirinya
+        if ($limited && !$user->isHead()) {
+            $query->where(function ($q) use ($user) {
+                $q->where('uid', $user->id)
+                  ->orWhere('pemberi_tugas_id', $user->id);
+            });
         }
-        // Jika Head / Atasan: tampilkan seluruh pengajuan dari divisinya (serta pengajuan miliknya sendiri)
-        elseif (in_array($userRole, ['head', 'atasan'])) {
-            $divisi = $user->divisi;
-            $query->where(function ($q) use ($user, $divisi) {
-                // Pengajuan milik user sendiri
-                $q->where('uid', $user->id);
-                
-                // Atau pengajuan yang user pemiliknya berada di divisi yang sama
-                if (!empty($divisi)) {
-                    $q->orWhereHas('user', function ($sub) use ($divisi) {
-                        $sub->where('divisi', $divisi);
+        // Jika Head / Atasan: tampilkan pengajuan miliknya, yang menugaskan dirinya, atau divisinya
+        elseif ($limited) {
+            $query->where(function ($q) use ($user, $headDivisions) {
+                $q->where('uid', $user->id)
+                  ->orWhere('pemberi_tugas_id', $user->id)
+                  ->orWhere('disetujui_atasan_id', $user->id)
+                  ->orWhere('pemberi_tugas', $user->name);
+
+                if (!empty($headDivisions)) {
+                    $q->orWhereHas('user', function ($sub) use ($headDivisions) {
+                        $sub->whereIn('divisi', $headDivisions);
                     });
                 }
             });
         }
         // Jika HRD / Admin: tampilkan seluruh pengajuan tanpa batasan
 
-        $pengajuanList = $query->orderBy('created_at', 'desc')->get();
+        $pengajuanList = $query->orderBy('created_at', 'desc')->get()->each(function ($surat) use ($flow, $user) {
+            $surat->setAttribute('approval_steps', array_values($flow->steps($surat)));
+            $surat->setAttribute('my_slots', $flow->pendingSlotsFor($user, $surat));
+        });
 
         return Inertia::render('DinasLuar/Pengajuan', [
             'pengajuanList' => $pengajuanList,
-            'auth' => [
-                'user' => $user,
+            'divisiOptions' => \App\Models\OrgOption::names('divisi'),
+            'ttdSettings' => [
+                'hrd_nama' => Setting::getValue('dinas_ttd_hrd_nama', 'Jupiter'),
+                'hrd_jabatan' => Setting::getValue('dinas_ttd_hrd_jabatan', 'Head Of IAD & HRD'),
+                'finance_jabatan' => Setting::getValue('dinas_ttd_finance_jabatan', 'Head Of Finance, Accounting & Tax'),
+                'divisi_hrd' => $flow->divisionFor('hrd') ?? '',
+                'divisi_finance' => $flow->divisionFor('finance') ?? '',
+                'divisi_direksi' => $flow->divisionFor('direksi') ?? '',
             ],
         ]);
+    }
+
+    /**
+     * Simpan pengaturan nama & jabatan penandatangan PDF / Sheets Dinas Luar
+     */
+    public function updateTtdSettings(Request $request)
+    {
+        $user = Auth::user();
+        if (!$user || !$user->hasAnyRoleName(['admin', 'hrd'])) {
+            abort(403, 'Hanya HRD atau Admin yang dapat mengubah pengaturan ini.');
+        }
+
+        $validated = $request->validate([
+            'hrd_nama' => 'required|string|max:100',
+            'hrd_jabatan' => 'required|string|max:150',
+            'finance_jabatan' => 'required|string|max:150',
+            'divisi_hrd' => 'nullable|string|exists:org_options,name',
+            'divisi_finance' => 'nullable|string|exists:org_options,name',
+            'divisi_direksi' => 'nullable|string|exists:org_options,name',
+        ]);
+
+        Setting::setValue('dinas_ttd_hrd_nama', trim($validated['hrd_nama']));
+        Setting::setValue('dinas_ttd_hrd_jabatan', trim($validated['hrd_jabatan']));
+        Setting::setValue('dinas_ttd_finance_jabatan', trim($validated['finance_jabatan']));
+        foreach (['hrd', 'finance', 'direksi'] as $slot) {
+            Setting::setValue("dinas_divisi_{$slot}", $validated["divisi_{$slot}"] ?? '');
+        }
+
+        return back()->with('success', 'Pengaturan penandatangan PDF & Sheets berhasil disimpan.');
     }
 
     /**
@@ -71,19 +124,18 @@ class DinasLuarController extends Controller
     public function create()
     {
         $user = Auth::user();
+        $alur = app(DinasApproval::class);
 
-        // Daftar atasan / user aktif untuk pilihan pemberi tugas
-        $approvers = User::select('id', 'name', 'jabatan', 'email')
-            ->where('active', 1)
-            ->whereNull('tanggal_keluar')
-            ->orderBy('name')
-            ->get();
+        // Pemberi tugas hanya Head/Manager/SPV: dari divisi sendiri, atau semua bila tidak ada
+        $sendiri = $user ? $alur->atasanOptions($user) : collect();
 
         return Inertia::render('DinasLuar/Create', [
-            'approvers' => $approvers,
-            'auth' => [
-                'user' => $user,
-            ],
+            'atasanOptions' => $sendiri->isNotEmpty() ? $sendiri : $alur->pimpinanOptions($user),
+            'defaultAtasanId' => $user ? $alur->defaultAtasanId($user) : null,
+            'dariDivisiSendiri' => $sendiri->isNotEmpty(),
+            'direkturOptions' => $alur->direkturOptions($user),
+            'pemohonHead' => (bool) $user?->isHeadOf($user->divisi),
+            'punyaDivisiHead' => (bool) $user?->headDivisions(),
         ]);
     }
 
@@ -99,7 +151,8 @@ class DinasLuarController extends Controller
             'nama_lengkap' => 'required|string|max:255',
             'nomor_surat' => 'nullable|string|max:255',
             'jabatan' => 'required|string|in:Staff,Manager,Head,staff,manager,head',
-            'pemberi_tugas' => 'nullable|string|max:255',
+            'pemberi_tugas' => [$user ? 'nullable' : 'required', 'string', 'max:255'],
+            'pemberi_tugas_id' => 'nullable|exists:users,id',
             'tanggal_berangkat' => 'required|date',
             'tanggal_kembali' => 'nullable|date',
             'keterangan_kembali' => 'nullable|string|max:255',
@@ -115,6 +168,7 @@ class DinasLuarController extends Controller
         ], [
             'email.required' => 'Email wajib diisi',
             'nama_lengkap.required' => 'Nama lengkap wajib diisi',
+            'pemberi_tugas.required' => 'Pemberi Tugas (Atasan Langsung) wajib diisi',
             'jabatan.required' => 'Jabatan wajib dipilih (Staff, Manager, atau Head)',
             'jabatan.in' => 'Jabatan harus salah satu dari: Staff, Manager, atau Head',
             'tanggal_berangkat.required' => 'Tanggal berangkat wajib diisi',
@@ -131,16 +185,88 @@ class DinasLuarController extends Controller
 
         $ajukanAdvance = $request->boolean('ajukan_advance');
 
+        // Resolusi pemberi_tugas & pemberi_tugas_id
+        $pemberiTugasId = $validated['pemberi_tugas_id'] ?? null;
+        $pemberiTugasName = trim($validated['pemberi_tugas'] ?? '');
+        $pemberiTugasUser = null;
+
+        if ($pemberiTugasId) {
+            $pemberiTugasUser = User::find($pemberiTugasId);
+            if ($pemberiTugasUser && empty($pemberiTugasName)) {
+                $pemberiTugasName = $pemberiTugasUser->name;
+            }
+        } elseif (!empty($pemberiTugasName) && $pemberiTugasName !== '-') {
+            $pemberiTugasUser = User::where('name', $pemberiTugasName)
+                ->where('active', 1)
+                ->first();
+            $pemberiTugasId = $pemberiTugasUser?->id;
+        }
+
+        $alur = app(DinasApproval::class);
+        $draft = new SuratDinas(['uid' => $user?->id, 'jabatan' => $validated['jabatan'], 'pemberi_tugas_id' => $pemberiTugasId]);
+
+        // Pemohon login hanya boleh memilih head/manager/SPV divisinya; tanpa pilihan dipakai head
+        $pilihan = $user ? $alur->atasanOptions($user) : collect();
+        $suratHead = $alur->isHeadLetter($draft);
+
+        // Pengajuan Head: pemberi tugasnya Direktur
+        $direktur = $suratHead ? $alur->direkturOptions($user) : collect();
+        if ($direktur->isNotEmpty()) {
+            if (!$pemberiTugasId && in_array($pemberiTugasName, ['', '-'], true)) {
+                $pemberiTugasId = $direktur->first()['id'];
+            }
+
+            $dipilih = $direktur->firstWhere('id', (int) $pemberiTugasId);
+            if (!$dipilih) {
+                return back()->withErrors(['pemberi_tugas' => 'Pengajuan Head harus dengan Direktur sebagai Pemberi Tugas.'])->withInput();
+            }
+
+            $pemberiTugasName = $dipilih['name'];
+            $draft->pemberi_tugas_id = $pemberiTugasId = $dipilih['id'];
+        } elseif ($pilihan->isNotEmpty() && !$suratHead) {
+            if (!$pemberiTugasId && in_array($pemberiTugasName, ['', '-'], true)) {
+                $pemberiTugasId = $alur->defaultAtasanId($user);
+            }
+
+            $dipilih = $pilihan->firstWhere('id', (int) $pemberiTugasId);
+            if (!$dipilih) {
+                return back()->withErrors(['pemberi_tugas' => 'Pilih Head, Manager, atau SPV divisi Anda sebagai Pemberi Tugas (Atasan Langsung).'])->withInput();
+            }
+
+            $pemberiTugasName = $dipilih['name'];
+            $draft->pemberi_tugas_id = $pemberiTugasId = $dipilih['id'];
+        }
+
+        // Tanpa pilihan dari divisi sendiri, pemberi tugas tetap harus seorang Head/Manager/SPV
+        $diisi = $pemberiTugasId || !in_array($pemberiTugasName, ['', '-'], true);
+        if ($direktur->isEmpty() && $pilihan->isEmpty() && $diisi) {
+            $pimpinan = $alur->pimpinanOptions($user);
+            $dipilih = $pimpinan->firstWhere('id', (int) $pemberiTugasId);
+            if ($pimpinan->isNotEmpty() && !$dipilih) {
+                return back()->withErrors(['pemberi_tugas' => 'Pemberi Tugas harus dipilih dari daftar Head, Manager, atau SPV.'])->withInput();
+            }
+            if ($dipilih) {
+                $pemberiTugasName = $dipilih['name'];
+            }
+        }
+
+        // Surat yang butuh ACC atasan harus punya akun penandatangan, agar tidak macet
+        if (in_array('atasan', $alur->requiredSlots($draft), true) && !$alur->signerFor('atasan', $draft)) {
+            return back()->withErrors(['pemberi_tugas' => 'Pilih Pemberi Tugas (Atasan Langsung) dari daftar, karena beliau yang akan meng-ACC.'])->withInput();
+        }
+
         // Jika nomor surat tidak diisi oleh pemohon, berikan nomor sementara (Draft)
         $nomorSurat = !empty(trim($validated['nomor_surat'] ?? '')) ? trim($validated['nomor_surat']) : 'Menunggu Penetapan HRD';
+        $jabatanNormalized = ucfirst(strtolower($validated['jabatan'] ?? ($user ? $user->jabatan : 'Staff')));
 
         $suratDinas = SuratDinas::create([
             'uid' => $user ? $user->id : null,
             'email' => $validated['email'],
             'nama_lengkap' => $validated['nama_lengkap'],
             'nomor_surat' => $nomorSurat,
-            'jabatan' => ucfirst(strtolower($validated['jabatan'] ?? ($user ? $user->jabatan : 'Staff'))),
-            'pemberi_tugas' => $validated['pemberi_tugas'] ?? '-',
+            'jabatan' => $jabatanNormalized,
+            'pemberi_tugas' => $pemberiTugasName !== '' ? $pemberiTugasName : '-',
+            'pemberi_tugas_id' => $pemberiTugasId,
             'tanggal_berangkat' => $validated['tanggal_berangkat'],
             'tanggal_kembali' => $validated['tanggal_kembali'] ?? null,
             'keterangan_kembali' => $validated['keterangan_kembali'] ?? null,
@@ -156,8 +282,18 @@ class DinasLuarController extends Controller
             'status' => 'Diajukan',
         ]);
 
-        // Kirim email notifikasi ke seluruh HRD yang aktif
-        $this->queueNotificationToAllHrd($suratDinas);
+        // Kirim notifikasi ke penandatangan tahap pertama
+        $this->notifyWaitingSigners($suratDinas);
+
+        // Kirim salinan PDF ke email pribadi pemohon
+        if (!empty($suratDinas->email)) {
+            try {
+                $userTtd = $user ? $this->resolveTtdDataUri($user->ttd) : null;
+                Mail::to($suratDinas->email)->queue(new SuratDinasPemohon($suratDinas, $userTtd));
+            } catch (\Throwable $e) {
+                Log::warning('Gagal mengirim email salinan SPD ke pemohon: ' . $e->getMessage());
+            }
+        }
 
         if (Auth::check()) {
             return redirect()->route('dinas-luar.pengajuan')->with('success', 'Pengajuan Surat Perjalanan Dinas berhasil dikirim!');
@@ -167,27 +303,93 @@ class DinasLuarController extends Controller
     }
 
     /**
-     * Update status & verifikasi pengajuan oleh HRD / Admin
+     * ACC / tolak oleh head yang berwenang pada tahap yang sedang terbuka
      */
-    public function updateStatus(Request $request, $id)
+    public function approveAtasan(Request $request, $id)
     {
         $user = Auth::user();
-        if (!in_array($user->role, ['admin', 'hrd'])) {
-            return back()->withErrors(['error' => 'Anda tidak memiliki hak untuk mengubah status pengajuan ini']);
+        $flow = app(DinasApproval::class);
+        $suratDinas = SuratDinas::with(['user', 'pemberiTugasUser', 'approvals'])->findOrFail($id);
+        $slots = $flow->pendingSlotsFor($user, $suratDinas);
+
+        if (!$slots) {
+            return back()->withErrors(['error' => 'Anda tidak berhak menyetujui pengajuan ini, atau belum giliran Anda.']);
         }
 
         $validated = $request->validate([
-            'status' => 'required|in:Diajukan,Diproses,Disetujui,Ditolak',
+            'action' => 'required|in:Disetujui,Ditolak',
+            'catatan_atasan' => 'nullable|string|max:500',
+        ]);
+        $catatan = trim($validated['catatan_atasan'] ?? '');
+
+        if ($validated['action'] === 'Ditolak' && $catatan === '') {
+            return back()->withErrors(['catatan_atasan' => 'Catatan alasan penolakan wajib diisi jika ditolak.']);
+        }
+
+        $sebutanAtasan = in_array('atasan', $slots, true) ? $flow->atasanTitle($suratDinas) : null;
+
+        DB::transaction(function () use ($suratDinas, $slots, $user, $validated, $catatan, $flow, $sebutanAtasan) {
+            foreach ($slots as $slot) {
+                $jabatan = $slot === 'atasan' ? $sebutanAtasan : DinasApproval::LABELS[$slot];
+                $suratDinas->approvals()->create([
+                    'slot' => $slot, 'user_id' => $user->id, 'nama' => $user->name, 'jabatan' => trim($jabatan),
+                    'status' => $validated['action'], 'catatan' => $catatan ?: null, 'decided_at' => now(),
+                ]);
+
+                // Kolom lama tetap diisi agar laporan yang sudah ada tidak berubah
+                $prefix = ['atasan' => 'disetujui_atasan', 'hrd' => 'disetujui_oleh'][$slot] ?? null;
+                if ($prefix) {
+                    $suratDinas->{$prefix . '_id'} = $user->id;
+                    $suratDinas->{$prefix . '_nama'} = $user->name;
+                    $suratDinas->{$prefix . '_jabatan'} = trim($jabatan);
+                    $suratDinas->{$slot === 'hrd' ? 'disetujui_pada' : 'disetujui_atasan_pada'} = now();
+                }
+                if ($slot === 'atasan') {
+                    $suratDinas->status_atasan = $validated['action'];
+                    $suratDinas->catatan_atasan = $catatan ?: null;
+                }
+            }
+
+            $suratDinas->load('approvals');
+
+            if ($validated['action'] === 'Ditolak') {
+                $suratDinas->status = 'Ditolak';
+                $suratDinas->catatan = $catatan;
+            } else {
+                $suratDinas->status = $flow->isFullyApproved($suratDinas) ? 'Disetujui' : 'Diproses';
+            }
+            $suratDinas->save();
+        });
+
+        if ($suratDinas->status === 'Disetujui' && $suratDinas->uid) {
+            $this->syncKehadiranDinasLuar($suratDinas);
+        }
+
+        if (in_array($suratDinas->status, ['Disetujui', 'Ditolak'], true)) {
+            $this->queueNotificationSuratDinasToApplicant($suratDinas);
+        } else {
+            // Giliran berikutnya
+            $this->notifyWaitingSigners($suratDinas);
+        }
+
+        return redirect()->back()->with('success', "Keputusan Anda berhasil dicatat ({$validated['action']}).");
+    }
+
+    /**
+     * HRD / Admin hanya mengatur nomor surat & catatan; status mengikuti ACC para head
+     */
+    public function updateStatus(Request $request, $id)
+    {
+        if (!Auth::user()->hasAnyRoleName(['admin', 'hrd'])) {
+            return back()->withErrors(['error' => 'Anda tidak memiliki hak untuk mengubah pengajuan ini']);
+        }
+
+        $validated = $request->validate([
             'catatan' => 'nullable|string|max:500',
             'nomor_surat' => 'nullable|string|max:255',
         ]);
 
-        if ($validated['status'] === 'Ditolak' && empty(trim($validated['catatan'] ?? ''))) {
-            return back()->withErrors(['catatan' => 'Catatan alasan penolakan wajib diisi jika status Ditolak.']);
-        }
-
         $suratDinas = SuratDinas::findOrFail($id);
-        $suratDinas->status = $validated['status'];
 
         if (!empty($validated['nomor_surat'])) {
             $suratDinas->nomor_surat = $validated['nomor_surat'];
@@ -197,22 +399,20 @@ class DinasLuarController extends Controller
             $suratDinas->catatan = $validated['catatan'];
         }
 
-        // Ketika status diterima / diproses / disetujui, catat user HRD pemeriksa
-        if (in_array($validated['status'], ['Disetujui', 'Diproses'])) {
-            $suratDinas->disetujui_oleh_id = $user->id;
-            $suratDinas->disetujui_oleh_nama = $user->name;
-            $suratDinas->disetujui_oleh_jabatan = $user->jabatan ?: 'Head Of IAD & HRD';
-            $suratDinas->disetujui_pada = now();
-        }
-
         $suratDinas->save();
 
-        // Kirim email notifikasi ke pemohon jika status disetujui atau ditolak
-        if (in_array($validated['status'], ['Disetujui', 'Ditolak'])) {
-            $this->queueNotificationSuratDinasToApplicant($suratDinas);
-        }
+        return redirect()->back()->with('success', 'Data surat dinas berhasil diperbarui.');
+    }
 
-        return redirect()->back()->with('success', "Status pengajuan berhasil diperbarui menjadi {$validated['status']}!");
+    private function notifyWaitingSigners(SuratDinas $suratDinas): void
+    {
+        $suratDinas->loadMissing(['user', 'pemberiTugasUser', 'approvals']);
+
+        foreach (app(DinasApproval::class)->waitingSigners($suratDinas) as $signer) {
+            if (!empty($signer->email)) {
+                $this->queueNotificationToAtasan($suratDinas, $signer->email);
+            }
+        }
     }
 
     /**
@@ -223,7 +423,7 @@ class DinasLuarController extends Controller
         $user = Auth::user();
         $suratDinas = SuratDinas::findOrFail($id);
 
-        if ($suratDinas->uid !== $user->id && !in_array($user->role, ['admin', 'hrd'])) {
+        if ($suratDinas->uid !== $user->id && !$user->hasAnyRoleName(['admin', 'hrd'])) {
             return back()->withErrors(['error' => 'Anda tidak memiliki akses untuk menghapus pengajuan ini']);
         }
 
@@ -232,26 +432,169 @@ class DinasLuarController extends Controller
     }
 
     /**
-     * Download Formulir PDF Surat Perjalanan Dinas
+     * Download Formulir PDF Surat Perjalanan Dinas (dilengkapi TTD Pemohon, Atasan & HRD)
      */
     public function downloadPdf($id)
     {
         $user = Auth::user();
-        $suratDinas = SuratDinas::with('user')->findOrFail($id);
+        $flow = app(DinasApproval::class);
+        $suratDinas = SuratDinas::with(['user', 'approver', 'pemberiTugasUser', 'atasanApprover', 'approvals'])->findOrFail($id);
 
-        $isHrdOrAdmin = $user && in_array($user->role, ['admin', 'hrd']);
+        $isHrdOrAdmin = $user && $user->hasAnyRoleName(['admin', 'hrd']);
 
         // Jika bukan HRD/Admin, dokumen hanya bisa diunduh/dicetak jika status sudah Diproses atau Disetujui
-        if (!$isHrdOrAdmin && !in_array($suratDinas->status, ['Diproses', 'Disetujui'])) {
+        if (!$isHrdOrAdmin && !in_array($suratDinas->status, ['Diproses', 'Disetujui']) && !$flow->pendingSlotsFor($user, $suratDinas)) {
             return back()->withErrors(['error' => 'Dokumen PDF SPD baru dapat diunduh setelah disetujui atau diproses oleh HRD.']);
+        }
+
+        // 1. TTD Pemohon (hanya terisi jika diajukan dalam kondisi login)
+        $pemohonUser = $suratDinas->uid ? $suratDinas->user : null;
+        $userTtd = $this->resolveTtdDataUri($pemohonUser?->ttd);
+
+        // 2. TTD para penandatangan sesuai ACC masing-masing
+        $ttd = [];
+        foreach ($flow->steps($suratDinas) as $slot => $step) {
+            if ($step['status'] === 'Disetujui') {
+                $ttd[$slot] = $this->resolveTtdDataUri(User::find($step['user_id'])?->ttd, 'asset/acc.png');
+            } elseif ($step['status'] === 'Ditolak') {
+                $ttd[$slot] = $this->resolveAssetDataUri('asset/rejected.png');
+            }
         }
 
         $pdf = Pdf::loadView('pdf.surat-dinas', [
             'surat' => $suratDinas,
+            'userTtd' => $userTtd,
+            'atasanTtd' => $ttd['atasan'] ?? null,
+            'hrdTtd' => $ttd['hrd'] ?? null,
+            'financeTtd' => $ttd['finance'] ?? null,
+            'direksiTtd' => $ttd['direksi'] ?? null,
         ])->setPaper('a4', 'portrait');
 
         $filename = 'SPD_' . str_replace(['/', '\\'], '_', $suratDinas->nomor_surat) . '.pdf';
         return $pdf->stream($filename);
+    }
+
+    /**
+     * Sinkronisasi status kehadiran DL (Dinas Luar) pada hari kerja saat SPD disetujui
+     */
+    private function syncKehadiranDinasLuar(SuratDinas $suratDinas): void
+    {
+        if (!$suratDinas->uid || !$suratDinas->tanggal_berangkat) {
+            return;
+        }
+
+        $startDate = Carbon::parse($suratDinas->tanggal_berangkat)->startOfDay();
+        $endDate = ($suratDinas->tanggal_kembali && $suratDinas->keterangan_kembali !== 'Selesai')
+            ? Carbon::parse($suratDinas->tanggal_kembali)->startOfDay()
+            : $startDate->copy();
+
+        if ($endDate->lt($startDate)) {
+            $endDate = $startDate->copy();
+        }
+
+        $holidayDates = Holiday::whereBetween('date', [$startDate->format('Y-m-d'), $endDate->format('Y-m-d')])
+            ->pluck('date')
+            ->map(fn ($d) => Carbon::parse($d)->format('Y-m-d'))
+            ->toArray();
+
+        $keterangan = 'Dinas Luar: ' . $suratDinas->tujuan
+            . ($suratDinas->nomor_surat && $suratDinas->nomor_surat !== 'Menunggu Penetapan HRD'
+                ? ' (' . $suratDinas->nomor_surat . ')'
+                : '');
+
+        $cursor = $startDate->copy();
+        while ($cursor->lte($endDate)) {
+            $dateStr = $cursor->format('Y-m-d');
+            if ($cursor->dayOfWeek >= 1 && $cursor->dayOfWeek <= 5 && !in_array($dateStr, $holidayDates, true)) {
+                Kehadiran::updateOrCreate(
+                    [
+                        'uid' => $suratDinas->uid,
+                        'tanggal' => $dateStr,
+                    ],
+                    [
+                        'status' => 'DL',
+                        'keterangan' => $keterangan,
+                        'jam_kedatangan' => null,
+                        'jam_pulang' => null,
+                    ]
+                );
+            }
+            $cursor->addDay();
+        }
+    }
+
+    /**
+     * Hapus entri kehadiran DL jika persetujuan SPD dibatalkan / ditolak HRD
+     */
+    private function rollbackKehadiranDinasLuar(SuratDinas $suratDinas): void
+    {
+        if (!$suratDinas->uid || !$suratDinas->tanggal_berangkat) {
+            return;
+        }
+
+        $startDate = Carbon::parse($suratDinas->tanggal_berangkat)->format('Y-m-d');
+        $endDate = ($suratDinas->tanggal_kembali && $suratDinas->keterangan_kembali !== 'Selesai')
+            ? Carbon::parse($suratDinas->tanggal_kembali)->format('Y-m-d')
+            : $startDate;
+
+        Kehadiran::where('uid', $suratDinas->uid)
+            ->whereBetween('tanggal', [$startDate, $endDate])
+            ->where('status', 'DL')
+            ->delete();
+    }
+
+    /**
+     * Konversi file TTD user ke base64 data URI agar aman dirender DomPDF
+     */
+    private function resolveTtdDataUri(?string $ttdFilename, ?string $fallbackPublicAsset = null): ?string
+    {
+        if (!empty($ttdFilename)) {
+            $cleanName = basename($ttdFilename);
+            $candidates = [
+                storage_path('app' . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'ttd' . DIRECTORY_SEPARATOR . $cleanName),
+                public_path('storage' . DIRECTORY_SEPARATOR . 'ttd' . DIRECTORY_SEPARATOR . $cleanName),
+            ];
+            foreach ($candidates as $path) {
+                if (file_exists($path)) {
+                    $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION)) ?: 'png';
+                    $mime = $ext === 'jpg' ? 'jpeg' : $ext;
+                    return 'data:image/' . $mime . ';base64,' . base64_encode(file_get_contents($path));
+                }
+            }
+        }
+
+        return $fallbackPublicAsset ? $this->resolveAssetDataUri($fallbackPublicAsset) : null;
+    }
+
+    private function resolveAssetDataUri(string $relativePublicPath): ?string
+    {
+        $fullPath = public_path($relativePublicPath);
+        if (!file_exists($fullPath)) {
+            return null;
+        }
+        $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION)) ?: 'png';
+        $mime = $ext === 'jpg' ? 'jpeg' : $ext;
+        return 'data:image/' . $mime . ';base64,' . base64_encode(file_get_contents($fullPath));
+    }
+
+    /**
+     * Kirim email notifikasi pengajuan SPD ke Atasan / Pemberi Tugas
+     */
+    private function queueNotificationToAtasan(SuratDinas $suratDinas, string $atasanEmail): void
+    {
+        try {
+            if (filter_var($atasanEmail, FILTER_VALIDATE_EMAIL)) {
+                Mail::to($atasanEmail)->queue(
+                    (new SuratDinasDiajukan($suratDinas))->onConnection('database')
+                );
+            }
+        } catch (\Throwable $e) {
+            Log::error('Gagal mengantrekan email notifikasi surat dinas ke atasan.', [
+                'surat_dinas_id' => $suratDinas->id,
+                'email' => $atasanEmail,
+                'exception' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -260,23 +603,24 @@ class DinasLuarController extends Controller
     public function pencatatan(Request $request)
     {
         $user = Auth::user();
-        $userRole = strtolower($user->role ?? '');
 
         $query = KlaimDinas::with(['items', 'user', 'pemeriksa']);
 
+        $limited = !array_diff($user->roleNames(), ['pegawai', 'karyawan', 'employee', 'site', 'head', 'atasan']);
+        $headDivisions = $user->headDivisions();
+
         // Jika Pegawai: hanya tampilkan klaim dinas miliknya sendiri
-        if (in_array($userRole, ['pegawai', 'karyawan', 'employee', 'site'])) {
+        if ($limited && !$user->isHead()) {
             $query->where('uid', $user->id);
         }
         // Jika Head / Atasan: tampilkan klaim dari divisinya atau miliknya sendiri
-        elseif (in_array($userRole, ['head', 'atasan'])) {
-            $divisi = $user->divisi;
-            $query->where(function ($q) use ($user, $divisi) {
+        elseif ($limited) {
+            $query->where(function ($q) use ($user, $headDivisions) {
                 $q->where('uid', $user->id);
-                if (!empty($divisi)) {
-                    $q->orWhere('divisi', $divisi)
-                      ->orWhereHas('user', function ($sub) use ($divisi) {
-                          $sub->where('divisi', $divisi);
+                if (!empty($headDivisions)) {
+                    $q->orWhereIn('divisi', $headDivisions)
+                      ->orWhereHas('user', function ($sub) use ($headDivisions) {
+                          $sub->whereIn('divisi', $headDivisions);
                       });
                 }
             });
@@ -287,9 +631,6 @@ class DinasLuarController extends Controller
 
         return Inertia::render('DinasLuar/ClaimDinas', [
             'klaimList' => $klaimList,
-            'auth' => [
-                'user' => $user,
-            ],
         ]);
     }
 
@@ -310,9 +651,6 @@ class DinasLuarController extends Controller
 
         return Inertia::render('DinasLuar/CreateKlaim', [
             'spdList' => $spdList,
-            'auth' => [
-                'user' => $user,
-            ],
         ]);
     }
 
@@ -457,6 +795,16 @@ class DinasLuarController extends Controller
         // Kirim email notifikasi ke semua user HRD
         $this->queueNotificationKlaimToAllHrd($klaim);
 
+        // Kirim salinan PDF ke email pribadi pemohon
+        if (!empty($suratDinas->email)) {
+            try {
+                $userTtd = $user ? $this->resolveTtdDataUri($user->ttd) : null;
+                Mail::to($suratDinas->email)->queue(new SuratDinasPemohon($suratDinas, $userTtd));
+            } catch (\Throwable $e) {
+                Log::warning('Gagal mengirim email salinan SPD ke pemohon: ' . $e->getMessage());
+            }
+        }
+
         if (Auth::check()) {
             return redirect()->route('dinas-luar.pencatatan')->with('success', "Pengajuan Claim Dinas ({$nomorKlaim}) berhasil dikirim!");
         }
@@ -470,7 +818,7 @@ class DinasLuarController extends Controller
     public function updateStatusKlaim(Request $request, $id)
     {
         $user = Auth::user();
-        if (!in_array($user->role, ['admin', 'hrd'])) {
+        if (!$user->hasAnyRoleName(['admin', 'hrd'])) {
             return back()->withErrors(['error' => 'Hanya HRD atau Admin yang berhak memverifikasi claim dinas.']);
         }
 
@@ -524,7 +872,7 @@ class DinasLuarController extends Controller
         $user = Auth::user();
         $klaim = KlaimDinas::with(['items', 'pemeriksa'])->findOrFail($id);
 
-        $isHrdOrAdmin = $user && in_array($user->role, ['admin', 'hrd']);
+        $isHrdOrAdmin = $user && $user->hasAnyRoleName(['admin', 'hrd']);
 
         // Jika bukan HRD/Admin, dokumen klaim baru bisa dicetak jika status Diproses atau Disetujui
         if (!$isHrdOrAdmin && !in_array($klaim->status, ['Diproses', 'Disetujui'])) {
@@ -548,7 +896,7 @@ class DinasLuarController extends Controller
         $klaim = KlaimDinas::findOrFail($id);
 
         // Otorisasi: pemilik klaim atau HRD / Admin
-        if ($klaim->uid !== $user->id && !in_array($user->role, ['admin', 'hrd', 'head', 'atasan'])) {
+        if ($klaim->uid !== $user->id && !$user->hasAnyRoleName(['admin', 'hrd']) && !$user->isHeadOf($klaim->divisi ?: $klaim->user?->divisi)) {
             abort(403, 'Anda tidak memiliki hak akses untuk melihat berkas nota ini.');
         }
 
@@ -583,7 +931,7 @@ class DinasLuarController extends Controller
         $user = Auth::user();
         $klaim = KlaimDinas::findOrFail($id);
 
-        if ($klaim->uid !== $user->id && !in_array($user->role, ['admin', 'hrd'])) {
+        if ($klaim->uid !== $user->id && !$user->hasAnyRoleName(['admin', 'hrd'])) {
             return back()->withErrors(['error' => 'Anda tidak memiliki hak untuk menghapus klaim ini']);
         }
 
@@ -597,7 +945,7 @@ class DinasLuarController extends Controller
     private function queueNotificationKlaimToAllHrd(KlaimDinas $klaim): void
     {
         try {
-            $hrdEmails = User::where('role', 'hrd')
+            $hrdEmails = User::withAnyRoleName('hrd')
                 ->where('active', 1)
                 ->whereNull('tanggal_keluar')
                 ->whereNotNull('email')
@@ -631,7 +979,7 @@ class DinasLuarController extends Controller
     private function queueNotificationToAllHrd(SuratDinas $suratDinas): void
     {
         try {
-            $hrdEmails = User::where('role', 'hrd')
+            $hrdEmails = User::withAnyRoleName('hrd')
                 ->where('active', 1)
                 ->whereNull('tanggal_keluar')
                 ->whereNotNull('email')

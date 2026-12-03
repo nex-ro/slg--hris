@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import axios from 'axios';
+import { confirmToast, promptToast } from '../../utils/dialog';
 
 export default function ZkAccessLogs({
   initialLogs = [],
@@ -243,13 +244,13 @@ export default function ZkAccessLogs({
   };
 
   // Hapus Mesin dari Daftar
-  const handleDeleteDevice = (devId, devName) => {
+  const handleDeleteDevice = async (devId, devName) => {
     if (devices.length <= 1) {
       toast.warning('Minimal harus ada 1 mesin absensi terdaftar.');
       return;
     }
 
-    if (!confirm(`Apakah Anda yakin ingin menghapus "${devName}" dari daftar mesin?`)) {
+    if (!await confirmToast(`Apakah Anda yakin ingin menghapus "${devName}" dari daftar mesin?`)) {
       return;
     }
 
@@ -266,10 +267,10 @@ export default function ZkAccessLogs({
   };
 
   // Ubah IP / Nama Mesin
-  const handleEditDevice = (dev) => {
-    const newName = prompt(`Ubah Nama Mesin:`, dev.name);
+  const handleEditDevice = async (dev) => {
+    const newName = await promptToast(`Ubah Nama Mesin:`, dev.name);
     if (newName === null) return;
-    const newIp = prompt(`Ubah Alamat IP Mesin (${dev.name}):`, dev.ip);
+    const newIp = await promptToast(`Ubah Alamat IP Mesin (${dev.name}):`, dev.ip);
     if (newIp === null) return;
 
     const trimmedName = newName.trim() || dev.name;
@@ -336,7 +337,7 @@ export default function ZkAccessLogs({
         ? `Apakah Anda ingin menyinkronkan data Pulang Kemarin & Kedatangan Hari Ini dari ${activeDevice.name} ke tabel Kehadiran?`
         : `Apakah Anda yakin ingin menyinkronkan data log tanggal ${selectedDate} dari ${activeDevice.name} ke tabel Kehadiran?`;
 
-    if (!confirm(confirmMessage)) {
+    if (!await confirmToast(confirmMessage)) {
       return;
     }
 

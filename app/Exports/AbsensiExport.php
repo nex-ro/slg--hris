@@ -117,6 +117,9 @@ class AbsensiExport implements FromCollection, WithHeadings, WithStyles, WithTit
                 $sheet->getStyle('D2:D' . $lastRow)->getAlignment()
                     ->setHorizontal(Alignment::HORIZONTAL_LEFT);
                 
+                // Blok tanda tangan di bawah tabel
+                app(\App\Services\AbsensiSignature::class)->appendTo($sheet);
+
                 // Beri warna berdasarkan keterangan (kolom J)
                 for ($row = 2; $row <= $lastRow; $row++) {
                     $keterangan = $sheet->getCell('J' . $row)->getValue();

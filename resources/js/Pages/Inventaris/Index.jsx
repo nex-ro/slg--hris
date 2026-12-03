@@ -7,6 +7,7 @@ import {
   MapPin, DollarSign, Pencil, Trash2, X, RefreshCw
 } from 'lucide-react';
 import { toast, ToastContainer } from 'react-toastify';
+import { confirmToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
 
 export default function InventarisIndex({ inventarisList = [], flash = {} }) {
@@ -176,8 +177,8 @@ export default function InventarisIndex({ inventarisList = [], flash = {} }) {
     }
   };
 
-  const handleDelete = (item) => {
-    if (window.confirm(`Apakah Anda yakin ingin menghapus aset "${item.nama_barang}" (${item.kode_barang})?`)) {
+  const handleDelete = async (item) => {
+    if (await confirmToast(`Apakah Anda yakin ingin menghapus aset "${item.nama_barang}" (${item.kode_barang})?`)) {
       router.delete(`/inventaris/${item.id}`, {
         onSuccess: () => {
           if (showDetailModal) setShowDetailModal(false);

@@ -2,9 +2,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Holiday;
-use App\Models\JatahCuti;
-use App\Models\PemakaianCuti;
-use App\Models\User;
+use App\Services\CutiBersama;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -54,37 +52,6 @@ class HolidayController extends Controller
         ]);
     }
     
-    /**
-     * Mendapatkan jatah cuti yang aktif berdasarkan TMK user dan tanggal cuti
-     */
-    private function getActiveJatahCuti($userId, $tanggalCuti)
-    {
-        $user = User::find($userId);
-        
-        if (!$user || !$user->tmk) {
-            return null;
-        }
-        
-        $tmk = Carbon::parse($user->tmk);
-        $tanggalCutiCarbon = Carbon::parse($tanggalCuti);
-        
-        // Jika tanggal cuti sebelum TMK, user belum bekerja
-        if ($tanggalCutiCarbon->lt($tmk)) {
-            return null;
-        }
-        
-        // Hitung tahun ke berapa sejak TMK
-        $selisihHari = $tmk->diffInDays($tanggalCutiCarbon);
-        $tahunKe = floor($selisihHari / 365) + 1;
-        
-        // Cari jatah cuti yang sesuai
-        $jatahCuti = JatahCuti::where('uid', $userId)
-            ->where('tahun_ke', $tahunKe)
-            ->first();
-        
-        return $jatahCuti;
-    }
-    
     public function store(Request $request)
     {
         $request->validate([
@@ -96,83 +63,33 @@ class HolidayController extends Controller
 
         DB::beginTransaction();
         try {
-            $startDate = Carbon::parse($request->start_date);
+            $currentDate = Carbon::parse($request->start_date);
             $endDate = Carbon::parse($request->end_date);
-            
-            $currentDate = $startDate->copy();
-            $createdHolidays = [];
-            
+            $total = ['ini' => 0, 'depan' => 0, 'lewati' => 0];
+
             while ($currentDate->lte($endDate)) {
-                // Simpan data holiday
                 $holiday = Holiday::create([
                     'date' => $currentDate->format('Y-m-d'),
                     'name' => $request->name,
                     'year' => $currentDate->year,
                     'jenis_liburan' => $request->jenis_liburan,
                 ]);
-                
-                $createdHolidays[] = $holiday;
-                
-                // Jika ini adalah cuti bersama
+
                 if ($request->jenis_liburan === 'cuti_bersama') {
-                    // Ambil semua user aktif
-                    $activeUsers = User::where('active', 1)
-                        ->whereNotNull('tmk')
-                        ->get();
-                    
-                    $successCount = 0;
-                    $skipCount = 0;
-                    
-                    foreach ($activeUsers as $user) {
-                        // Dapatkan jatah cuti yang aktif untuk user ini
-                        $jatahCuti = $this->getActiveJatahCuti($user->id, $currentDate);
-                        
-                        // Skip jika user belum punya jatah cuti (belum TMK atau belum dibuat)
-                        if (!$jatahCuti) {
-                            $skipCount++;
-                            continue;
-                        }
-                        
-                        // Tambahkan cuti_bersama +1
-                        $jatahCuti->increment('cuti_bersama');
-                        
-                        // Tambahkan cuti_dipakai +1
-                        $jatahCuti->increment('cuti_dipakai');
-                        
-                        // Update sisa_cuti
-                        $jatahCuti->sisa_cuti = $jatahCuti->jumlah_cuti 
-                            - $jatahCuti->cuti_dipakai 
-                            - $jatahCuti->cuti_reserved;
-                        $jatahCuti->save();
-                        
-                        // Buat record pemakaian cuti
-                        PemakaianCuti::create([
-                            'jatah_cuti_id' => $jatahCuti->id,
-                            'uid' => $user->id,
-                            'tanggal_mulai' => $currentDate->format('Y-m-d'),
-                            'tanggal_selesai' => $currentDate->format('Y-m-d'),
-                            'jumlah_hari' => 1,
-                            'jenis_cuti' => 'cuti_bersama',
-                            'keterangan' => 'Cuti Bersama: ' . $request->name,
-                            'status' => 'approved',
-                        ]);
-                        
-                        $successCount++;
+                    foreach (app(CutiBersama::class)->potong($holiday) as $key => $jumlah) {
+                        $total[$key] += $jumlah;
                     }
-                    
-                    \Log::info("Cuti Bersama - Tanggal: {$currentDate->format('Y-m-d')}, Berhasil: {$successCount}, Dilewati: {$skipCount}");
                 }
-                
+
                 $currentDate->addDay();
             }
 
             DB::commit();
-            
-            return back()->with('success', 'Hari libur berhasil ditambahkan!');
 
+            return back()->with('success', 'Hari libur berhasil ditambahkan!' . $this->ringkasan($request->jenis_liburan, $total));
         } catch (\Exception $e) {
             DB::rollBack();
-            
+
             return back()->with('error', 'Gagal menambahkan hari libur: ' . $e->getMessage());
         }
     }
@@ -187,82 +104,26 @@ class HolidayController extends Controller
         DB::beginTransaction();
         try {
             $holiday = Holiday::findOrFail($id);
-            $oldJenisLiburan = $holiday->jenis_liburan;
-            $tanggal = $holiday->date->format('Y-m-d');
-            $tahun = $holiday->year;
-            
-            // Jika sebelumnya cuti bersama, rollback dulu
-            if ($oldJenisLiburan === 'cuti_bersama') {
-                // Ambil semua pemakaian cuti untuk tanggal ini
-                $pemakaianCutiList = PemakaianCuti::where('tanggal_mulai', $tanggal)
-                    ->where('jenis_cuti', 'cuti_bersama')
-                    ->get();
-                
-                foreach ($pemakaianCutiList as $pemakaianCuti) {
-                    $jatahCuti = JatahCuti::find($pemakaianCuti->jatah_cuti_id);
-                    
-                    if ($jatahCuti) {
-                        $jatahCuti->decrement('cuti_bersama');
-                        $jatahCuti->decrement('cuti_dipakai');
-                        $jatahCuti->sisa_cuti = $jatahCuti->jumlah_cuti 
-                            - $jatahCuti->cuti_dipakai 
-                            - $jatahCuti->cuti_reserved;
-                        $jatahCuti->save();
-                    }
-                    
-                    $pemakaianCuti->delete();
-                }
+            $berubah = $holiday->jenis_liburan !== $request->jenis_liburan;
+            $total = ['ini' => 0, 'depan' => 0, 'lewati' => 0];
+
+            if ($berubah && $holiday->jenis_liburan === 'cuti_bersama') {
+                app(CutiBersama::class)->kembalikan($holiday);
             }
 
-            // Update holiday
-            $holiday->update([
-                'name' => $request->name,
-                'jenis_liburan' => $request->jenis_liburan,
-            ]);
+            $holiday->update(['name' => $request->name, 'jenis_liburan' => $request->jenis_liburan]);
 
-            // Jika yang baru adalah cuti bersama
-            if ($request->jenis_liburan === 'cuti_bersama') {
-                // Ambil semua user aktif
-                $activeUsers = User::where('active', 1)
-                    ->whereNotNull('tmk')
-                    ->get();
-                
-                foreach ($activeUsers as $user) {
-                    // Dapatkan jatah cuti yang aktif untuk user ini
-                    $jatahCuti = $this->getActiveJatahCuti($user->id, $tanggal);
-                    
-                    // Skip jika user belum punya jatah cuti
-                    if (!$jatahCuti) {
-                        continue;
-                    }
-                    
-                    $jatahCuti->increment('cuti_bersama');
-                    $jatahCuti->increment('cuti_dipakai');
-                    $jatahCuti->sisa_cuti = $jatahCuti->jumlah_cuti 
-                        - $jatahCuti->cuti_dipakai 
-                        - $jatahCuti->cuti_reserved;
-                    $jatahCuti->save();
-                    
-                    PemakaianCuti::create([
-                        'jatah_cuti_id' => $jatahCuti->id,
-                        'uid' => $user->id,
-                        'tanggal_mulai' => $tanggal,
-                        'tanggal_selesai' => $tanggal,
-                        'jumlah_hari' => 1,
-                        'jenis_cuti' => 'cuti_bersama',
-                        'keterangan' => 'Cuti Bersama: ' . $request->name,
-                        'status' => 'approved',
-                    ]);
-                }
+            // Saldo hanya dihitung ulang jika pilihan potong cuti berubah
+            if ($berubah && $request->jenis_liburan === 'cuti_bersama') {
+                $total = app(CutiBersama::class)->potong($holiday);
             }
 
             DB::commit();
-            
-            return back()->with('success', 'Hari libur berhasil diperbarui!');
 
+            return back()->with('success', 'Hari libur berhasil diperbarui!' . ($berubah ? $this->ringkasan($request->jenis_liburan, $total) : ''));
         } catch (\Exception $e) {
             DB::rollBack();
-            
+
             return back()->with('error', 'Gagal memperbarui hari libur: ' . $e->getMessage());
         }
     }
@@ -272,42 +133,29 @@ class HolidayController extends Controller
         DB::beginTransaction();
         try {
             $holiday = Holiday::findOrFail($id);
-            
-            // Jika ini cuti bersama, rollback perubahan di jatah_cuti
-            if ($holiday->jenis_liburan === 'cuti_bersama') {
-                $tanggal = $holiday->date->format('Y-m-d');
-                
-                // Ambil semua pemakaian cuti untuk tanggal ini
-                $pemakaianCutiList = PemakaianCuti::where('tanggal_mulai', $tanggal)
-                    ->where('jenis_cuti', 'cuti_bersama')
-                    ->get();
-                
-                foreach ($pemakaianCutiList as $pemakaianCuti) {
-                    $jatahCuti = JatahCuti::find($pemakaianCuti->jatah_cuti_id);
-                    
-                    if ($jatahCuti) {
-                        $jatahCuti->decrement('cuti_bersama');
-                        $jatahCuti->decrement('cuti_dipakai');
-                        $jatahCuti->sisa_cuti = $jatahCuti->jumlah_cuti 
-                            - $jatahCuti->cuti_dipakai 
-                            - $jatahCuti->cuti_reserved;
-                        $jatahCuti->save();
-                    }
-                    
-                    $pemakaianCuti->delete();
-                }
-            }
-            
-            $holiday->delete();
-            
-            DB::commit();
-            
-            return back()->with('success', 'Hari libur berhasil dihapus!');
 
+            if ($holiday->jenis_liburan === 'cuti_bersama') {
+                app(CutiBersama::class)->kembalikan($holiday);
+            }
+
+            $holiday->delete();
+
+            DB::commit();
+
+            return back()->with('success', 'Hari libur berhasil dihapus!');
         } catch (\Exception $e) {
             DB::rollBack();
-            
+
             return back()->with('error', 'Gagal menghapus hari libur: ' . $e->getMessage());
         }
+    }
+
+    private function ringkasan(string $jenis, array $total): string
+    {
+        if ($jenis !== 'cuti_bersama') {
+            return ' Cuti tidak dipotong.';
+        }
+
+        return " Dipotong dari cuti tahun ini: {$total['ini']}, tahun depan: {$total['depan']}, dilewati (TMK kosong): {$total['lewati']}.";
     }
 }

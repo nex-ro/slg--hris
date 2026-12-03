@@ -663,6 +663,12 @@ private function getYearlyTableData($year, $tower, $divisi)
 // Tambahkan di KehadiranController atau AbsensiController
 public function getByUser(Request $request): JsonResponse 
 { 
+    abort_unless(
+        $request->user()->canViewRecordsOf(User::find((int) $request->query('uid'))),
+        403,
+        'Anda tidak berhak melihat kehadiran pegawai ini.'
+    );
+
     try { 
         $request->validate([ 
             'uid' => 'required|exists:users,id',
@@ -775,6 +781,10 @@ public function getByDateAndDivisi(Request $request): JsonResponse
      
         $tanggal = $request->query('tanggal');
         $divisi = $request->query('divisi');
+
+        if (!$request->user()->canViewDivision($divisi)) {
+            return response()->json(['success' => false, 'message' => 'Anda bukan head divisi ini.'], 403);
+        }
  
         $carbonDate = Carbon::parse($tanggal); 
         $isSaturdayOrSunday = $carbonDate->isSaturday() || $carbonDate->isSunday(); 
@@ -1183,9 +1193,14 @@ public function head(Request $request)
     $userId = $request->input('userId', null);
     $periodType = $request->input('periodType', 'month');
     
-    // ✅ FIXED: Hanya divisi user yang login
-    $userDivisi = $user->divisi;
-    $userTower = $user->tower;
+    // Head bisa memimpin lebih dari satu divisi: pilih lewat ?divisi=, hanya yang menjadi haknya
+    $divisions = $user->dashboardDivisions();
+    $requested = User::divisionKey($request->input('divisi'));
+    $userDivisi = collect($divisions)->first(fn ($d) => User::divisionKey($d) === $requested)
+        ?? $divisions[0]
+        ?? $user->divisi;
+    // Filter tower hanya berlaku untuk divisi sendiri
+    $userTower = User::divisionKey($userDivisi) === User::divisionKey($user->divisi) ? $user->tower : null;
     
     // Get users dalam divisi yang sama untuk filter
     $users = User::where('active', 1)
@@ -1211,6 +1226,7 @@ public function head(Request $request)
             'periodType' => $periodType,
         ],
         'users' => $users,
+        'divisions' => $divisions,
         'userInfo' => [
             'name' => $user->name,
             'divisi' => $userDivisi,

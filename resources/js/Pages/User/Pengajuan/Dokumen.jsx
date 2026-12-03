@@ -5,6 +5,7 @@ import ModalResign from './Modal/ModalResign';
 import { Head, usePage } from '@inertiajs/react';
 import { useEffect } from 'react';
 import { router } from '@inertiajs/react';
+import { alertToast } from '../../../utils/dialog';
 const ModalSuratKelakuanBaik = ({ onClose, onSubmit }) => {
   return (
     
@@ -231,7 +232,7 @@ const Dokumen = () => {
   };
 
   const handleSubmit = () => {
-    alert('Permohonan berhasil diajukan!');
+    alertToast('Permohonan berhasil diajukan!', 'success');
     closeModal();
   };
 
@@ -250,7 +251,7 @@ const Dokumen = () => {
       });
       setShowDetailModal(true);
     } else {
-      alert('Detail untuk jenis surat ini belum tersedia');
+      alertToast('Detail untuk jenis surat ini belum tersedia', 'info');
     }
   };
 

@@ -11,8 +11,10 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 
-class RekapKehadiranSheet implements FromArray, WithTitle, WithStyles
+class RekapKehadiranSheet implements FromArray, WithTitle, WithStyles, \Maatwebsite\Excel\Concerns\WithEvents
 {
+    use \App\Exports\Concerns\SignsSheet;
+
     protected $dataPerTanggal;
     protected $users;
     protected $bulan;

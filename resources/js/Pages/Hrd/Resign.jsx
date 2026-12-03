@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { PlusCircle, Eye, Trash2, X, FileText, Search, Check, XCircle, ChevronDown } from 'lucide-react';
 import { Head, router } from '@inertiajs/react';
 import LayoutTemplate from "@/Layouts/LayoutTemplate";
+import { confirmToast } from '../../utils/dialog';
 
 const Resign = ({ resigns: initialResigns = [], users: initialUsers = [] }) => {
   const [resigns, setResigns] = useState(initialResigns);
@@ -139,8 +140,8 @@ const Resign = ({ resigns: initialResigns = [], users: initialUsers = [] }) => {
     });
   };
 
-  const handleDelete = (id) => {
-    if (window.confirm('Yakin ingin menghapus data resign ini?')) {
+  const handleDelete = async (id) => {
+    if (await confirmToast('Yakin ingin menghapus data resign ini?')) {
       router.delete(`/resign/${id}`, {
         onSuccess: () => {
           // Update state lokal agar langsung berubah

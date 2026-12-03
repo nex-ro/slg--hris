@@ -14,8 +14,10 @@ use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use Carbon\Carbon;
 
-class AbsensiDailySheet implements FromCollection, WithHeadings, WithTitle, WithStyles, WithColumnWidths
+class AbsensiDailySheet implements FromCollection, WithHeadings, WithTitle, WithStyles, WithColumnWidths, \Maatwebsite\Excel\Concerns\WithEvents
 {
+    use \App\Exports\Concerns\SignsSheet;
+
     protected $data;
     protected $tanggal;
     protected $hari;

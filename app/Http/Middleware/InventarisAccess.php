@@ -19,8 +19,7 @@ class InventarisAccess
             return redirect('/login');
         }
 
-        $role = strtolower(Auth::user()->role ?? '');
-        if (!in_array($role, ['eksekutif', 'it'], true)) {
+        if (!Auth::user()->hasAnyRoleName(['admin', 'eksekutif', 'it'])) {
             abort(403, 'Akses ditolak. Fitur Inventaris hanya dapat diakses oleh Eksekutif dan IT.');
         }
 

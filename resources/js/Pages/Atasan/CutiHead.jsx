@@ -6,7 +6,9 @@ import {
 } from 'lucide-react';
 import LayoutTemplate from "@/Layouts/LayoutTemplate";
 import { toast } from 'react-toastify';
+import { confirmToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
+import { useCutiApprovers, labelPilihan } from '../../utils/cutiApprovers';
 
 function CutiHead({ 
   auth, 
@@ -15,7 +17,6 @@ function CutiHead({
   validasiCuti = [], 
   cutiSayaPaginationLinks = [], 
   validasiPaginationLinks = [],
-  users = [],
   tahunPengajuanList = [],
   filters = {}
 }) {
@@ -60,6 +61,7 @@ const itemsPerPageValidasi = 10;
     disetujui: ''
   });
   const [workDays, setWorkDays] = useState(0);
+  const pilihan = useCutiApprovers(showFormModal, null, setFormData);
 
   const currentUserId = auth?.user?.id;
 
@@ -225,8 +227,8 @@ const getStatusBadgeWithIcon = (status) => {
     </div>
   );
 };
-const handleDeletePengajuan = (cutiId) => {
-  if (!confirm('Apakah Anda yakin ingin menghapus pengajuan cuti ini?')) {
+const handleDeletePengajuan = async (cutiId) => {
+  if (!await confirmToast('Apakah Anda yakin ingin menghapus pengajuan cuti ini?')) {
     return;
   }
 
@@ -648,11 +650,6 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
         }
       }
     });
-  };
-
-  const getAvailableApprovers = () => {
-    if (!users || users.length === 0) return [];
-    return users.filter(user => parseInt(user.id) !== parseInt(currentUserId));
   };
 
   // Filter jatah cuti yang bisa digunakan
@@ -1441,11 +1438,9 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                     >
                       <option value="">Pilih Penerima Tugas</option>
-                      {getAvailableApprovers().map((user) => (
-                        <option key={user.id} value={user.id}>
-                          {user.name}
-                        </option>
-                      ))}
+                      {pilihan.rekan.map((o) => (
+<option key={o.id} value={o.id}>{labelPilihan(o)}</option>
+))}
                     </select>
                   </div>
 
@@ -1473,7 +1468,7 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                   </h4>
                   
                   <div className="space-y-3">
-                    <div>
+                    <div className={pilihan.loaded && !pilihan.atasan.length ? 'hidden' : ''}>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
                         Diketahui Atasan
                       </label>
@@ -1484,15 +1479,13 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                         className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                       >
                         <option value="">Pilih Atasan</option>
-                        {getAvailableApprovers().map((user) => (
-                          <option key={user.id} value={user.id}>
-                            {user.name}
-                          </option>
-                        ))}
+                        {pilihan.atasan.map((o) => (
+<option key={o.id} value={o.id}>{labelPilihan(o)}</option>
+))}
                       </select>
                     </div>
                     
-                    <div>
+                    <div className={pilihan.loaded && !pilihan.hrd.length ? 'hidden' : ''}>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
                         Diketahui HRD
                       </label>
@@ -1503,11 +1496,9 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                         className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                       >
                         <option value="">Pilih HRD</option>
-                        {getAvailableApprovers().map((user) => (
-                          <option key={user.id} value={user.id}>
-                            {user.name}
-                          </option>
-                        ))}
+                        {pilihan.hrd.map((o) => (
+<option key={o.id} value={o.id}>{labelPilihan(o)}</option>
+))}
                       </select>
                     </div>
                     
@@ -1522,11 +1513,9 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                         className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                       >
                         <option value="">Pilih Pimpinan</option>
-                        {getAvailableApprovers().map((user) => (
-                          <option key={user.id} value={user.id}>
-                            {user.name}
-                          </option>
-                        ))}
+                        {pilihan.pimpinan.map((o) => (
+<option key={o.id} value={o.id}>{labelPilihan(o)}</option>
+))}
                       </select>
                     </div>
                   </div>

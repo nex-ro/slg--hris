@@ -14,6 +14,9 @@ const [loadingOverlay, setLoadingOverlay] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
+  // HRD tidak memproses izin sakitnya sendiri (kecuali admin)
+  const milikSendiri = (item) => String(item.uid) === String(auth?.user?.id) && !(auth?.roles || []).includes('admin');
+
   const isHeadUser = () => {
   return auth?.user?.role === 'head';
 };
@@ -542,7 +545,7 @@ const handleDelete = (id) => {
                         
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
-                          {item.status === 'Diproses' ?(
+                          {item.status === 'Diproses' && !milikSendiri(item) ?(
                               <>
                                 <button
                                   onClick={() => handleUpdateStatus(item.id, 'Disetujui')}
@@ -569,13 +572,15 @@ const handleDelete = (id) => {
 
                         <td className="px-6 py-4 whitespace-nowrap text-sm">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <button
+                            {!milikSendiri(item) && (
+<button
                               onClick={() => handleOpenModal(item)}
                               className="text-blue-600 hover:text-blue-800 p-1.5 rounded hover:bg-blue-50 transition-colors"
                               title="Edit"
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
+)}
                                   <button
                                     onClick={() => handleDelete(item.id)}
                                     className="text-red-600 hover:text-red-800 p-1.5 rounded hover:bg-red-50 transition-colors"

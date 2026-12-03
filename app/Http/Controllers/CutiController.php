@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\PemakaianCuti;
+use App\Services\CutiApproval;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Mail\CutiDiajukan;
 use App\Mail\StatusCutiDiupdate;
@@ -281,7 +282,6 @@ class CutiController extends Controller
             'is_periode_0' => $currentPeriod == 0,
             'days_until_first_year' => $currentPeriod == 0 ? max(0, 365 - $diffInDays) : 0,
         ],
-        'auth' => ['user' => $user]
     ]);       
 }
 
@@ -317,6 +317,10 @@ class CutiController extends Controller
         return back()->withErrors([
             'error' => 'Anda tidak dapat menjadi approver untuk pengajuan cuti sendiri.'
         ]);
+    }
+
+    if ($pesan = app(CutiApproval::class)->invalidChoice($user, $validated)) {
+        return back()->withErrors(['error' => $pesan]);
     }
 
     $jatahCuti = JatahCuti::findOrFail($validated['jatah_cuti_id']);
@@ -939,6 +943,8 @@ public function storePengajuanAdmin(Request $request)
         'disetujui' => 'nullable|exists:users,id',
     ]);
     
+    $validated += ['diketahui_atasan' => null, 'diketahui_hrd' => null, 'disetujui' => null, 'id_penerima_tugas' => null, 'tugas' => null];
+
     if (!$validated['diketahui_atasan'] && !$validated['diketahui_hrd'] && !$validated['disetujui']) {
         return back()->withErrors(['error' => 'Pilih minimal satu approver (Atasan, HRD, atau Pimpinan)']);
     }
@@ -981,6 +987,10 @@ public function storePengajuanAdmin(Request $request)
         return back()->withErrors([
             'error' => 'User tidak dapat menjadi approver untuk pengajuan cutinya sendiri.'
         ]);
+    }
+
+    if ($pesan = app(CutiApproval::class)->invalidChoice($user, $validated)) {
+        return back()->withErrors(['error' => $pesan]);
     }
 
     $tanggalMulai = \Carbon\Carbon::parse($validated['tanggal_mulai']);
@@ -1100,6 +1110,10 @@ public function storePengajuanAdmin(Request $request)
     $validated['sisa_cuti'] = $validated['sisa_cuti'] ?? $validated['jumlah_cuti'];
     $validated['cuti_dipakai'] = $validated['cuti_dipakai'] ?? 0;
 
+    if ($ditolak = $this->tolakJikaTerkunci($validated['uid'])) {
+        return $ditolak;
+    }
+
     JatahCuti::create($validated);
 
     return redirect()->back()->with('success', 'Jatah cuti berhasil ditambahkan');
@@ -1111,7 +1125,7 @@ public function destroyPengajuan($id)
         $user = auth()->user();
         
         // Validasi hak hapus
-        if ($pemakaianCuti->uid !== $user->id && !in_array($user->role, ['admin', 'hrd'])) {
+        if ($pemakaianCuti->uid !== $user->id && !$user->hasAnyRoleName(['admin', 'hrd'])) {
             return back()->withErrors(['error' => 'Anda tidak memiliki hak untuk menghapus pengajuan ini']);
         }
         
@@ -1178,6 +1192,10 @@ public function update(Request $request, $id)
         'cuti_dipakai' => 'required|numeric|min:0',
     ]);
 
+    if ($ditolak = $this->tolakJikaTerkunci($jatahCuti->uid, $validated['uid'])) {
+        return $ditolak;
+    }
+
     $jatahCuti->update($validated);
 
     return redirect()->back()->with('success', 'Jatah cuti berhasil diperbarui');
@@ -1186,6 +1204,9 @@ public function update(Request $request, $id)
     public function destroy($id)
     {
         $jatahCuti = JatahCuti::findOrFail($id);
+        if ($ditolak = $this->tolakJikaTerkunci($jatahCuti->uid)) {
+            return $ditolak;
+        }
         $jatahCuti->delete();
 
         return redirect()->back()->with('success', 'Jatah cuti berhasil dihapus');
@@ -1206,27 +1227,21 @@ public function update(Request $request, $id)
 
     public function getRekanKerja()
     {
-        $user = auth()->user();
-        
-        $rekanKerja = User::where('active', 1)
-            ->whereNull('tanggal_keluar')
-            ->where('id', '!=', $user->id)
-            ->orderBy('name')
-            ->get(['id', 'name', 'jabatan']);
-        
-        return response()->json($rekanKerja);
+        return response()->json(app(CutiApproval::class)->options(auth()->user())['rekan']);
     }
 
-    public function getApprovers()
+    /** Pilihan penyetuju & penerima tugas. HRD boleh meminta untuk karyawan lain (?uid=). */
+    public function getApprovers(Request $request)
     {
         $user = auth()->user();
-        $approvers = User::where('active', 1)
-            ->whereNull('tanggal_keluar')
-            ->where('id', '!=', $user->id)
-            ->orderBy('name')
-            ->get(['id', 'name', 'jabatan']);
-        
-        return response()->json($approvers);
+        $uid = (int) $request->query('uid', $user->id);
+
+        if ($uid !== (int) $user->id) {
+            abort_unless($user->hasAnyRoleName(['admin', 'hrd']), 403);
+            $user = User::findOrFail($uid);
+        }
+
+        return response()->json(app(CutiApproval::class)->options($user));
     }
 
    public function calculateCuti(Request $request)
@@ -1308,6 +1323,8 @@ public function update(Request $request, $id)
 
 public function downloadPdf($id)
 {
+    $this->pastikanBolehLihatCuti($id);
+
     $pemakaianCuti = PemakaianCuti::with([
         'user', 'jatahCuti', 'penerimaTugas',
         'diketahuiAtasanUser', 'diketahuiHrdUser', 'disetujuiUser'
@@ -1739,11 +1756,6 @@ public function indexHead(Request $request)
         ];
     });
     
-    // ✅ Ambil daftar users untuk dropdown approver
-    $users = User::select('id', 'name', 'email', 'jabatan')
-        ->where('id', '!=', $user->id)
-        ->orderBy('name', 'asc')
-        ->get();
 
     $tahunPengajuanList = PemakaianCuti::where('uid', $user->id)
         ->whereNotNull('tanggal_pengajuan')
@@ -1766,7 +1778,6 @@ public function indexHead(Request $request)
             'bulan' => $filters['bulan'] ?? '',
             'tahun' => $filters['tahun'] ?? '',
         ],
-        'users' => $users,
         'periodInfo' => [
             'current' => $currentPeriod,
             'start' => $periodStartDate->format('d F Y'),
@@ -1774,7 +1785,6 @@ public function indexHead(Request $request)
             'is_periode_0' => $currentPeriod == 0,
             'days_until_first_year' => $currentPeriod == 0 ? max(0, 365 - $diffInDays) : 0,
         ],
-        'auth' => ['user' => $user]
     ]);
 }
 
@@ -1796,6 +1806,10 @@ public function storeManualCuti(Request $request)
             'catatan' => 'nullable|string|max:500',
             'file_cuti' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:2048',
         ]);
+
+        if ($ditolak = $this->tolakJikaTerkunci($validated['uid'])) {
+            return $ditolak;
+        }
 
         // ✅ Convert cuti_setengah_hari to boolean
         $cutiSetengahHari = in_array($request->cuti_setengah_hari, [1, '1', 'true', true], true);
@@ -1900,6 +1914,8 @@ public function storeManualCuti(Request $request)
 
 public function downloadFileCuti($id)
 {
+    $this->pastikanBolehLihatCuti($id);
+
     try {
         $cuti = PemakaianCuti::findOrFail($id);
         
@@ -1927,6 +1943,21 @@ public function downloadFileCuti($id)
 }
 
 
+/** Selain admin: tidak boleh mengubah cuti/jatah cuti milik sendiri atau milik admin. */
+private function tolakJikaTerkunci(mixed ...$uids)
+{
+    $actor = auth()->user();
+
+    foreach (array_filter($uids) as $uid) {
+        $target = User::find($uid);
+        if ($target && !$actor->canManage($target)) {
+            return back()->withErrors(['error' => 'Anda tidak bisa mengubah data cuti sendiri atau milik admin. Minta admin untuk mengubahnya.']);
+        }
+    }
+
+    return null;
+}
+
 public function updateStatusDirect(Request $request, $id)
 {
     $validated = $request->validate([
@@ -1939,10 +1970,13 @@ public function updateStatusDirect(Request $request, $id)
     }
 
     $pemakaianCuti = PemakaianCuti::with('jatahCuti.user')->findOrFail($id);
+    if ($ditolak = $this->tolakJikaTerkunci($pemakaianCuti->uid)) {
+        return $ditolak;
+    }
     
     // Validasi: Hanya admin/hrd yang bisa edit langsung
     $user = auth()->user();
-    if (!in_array($user->role, ['admin', 'hrd'])) {
+    if (!$user->hasAnyRoleName(['admin', 'hrd'])) {
         return back()->withErrors(['error' => 'Anda tidak memiliki hak untuk mengubah status ini']);
     }
 
@@ -2175,4 +2209,17 @@ private function queuePenerimaTugasNotification(PemakaianCuti $pemakaianCuti): v
     }
 }
 
+
+/** Dokumen cuti hanya untuk pemohon, penyetuju, penerima tugas, head divisinya, dan HRD. */
+private function pastikanBolehLihatCuti($id): void
+{
+    $cuti = PemakaianCuti::findOrFail($id);
+    $user = auth()->user();
+
+    $terlibat = collect([$cuti->uid, $cuti->diketahui_atasan, $cuti->diketahui_hrd, $cuti->disetujui, $cuti->id_penerima_tugas])
+        ->filter()
+        ->contains(fn ($uid) => (int) $uid === (int) $user->id);
+
+    abort_unless($terlibat || $user->canViewRecordsOf(User::find($cuti->uid)), 403, 'Anda tidak berhak membuka dokumen cuti ini.');
+}
 }

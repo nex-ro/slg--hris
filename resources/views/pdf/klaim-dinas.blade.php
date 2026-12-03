@@ -140,8 +140,10 @@
 
         $kotaTgl = ($klaim->kota_penandatangan ?: 'Jakarta') . ', ' . \Carbon\Carbon::parse($klaim->tanggal_pengajuan ?: now())->translatedFormat('d F Y');
         
-        $pemeriksaNama = $klaim->diperiksa_oleh_nama ?: (in_array($klaim->status, ['Disetujui', 'Diproses']) ? 'Jupiter' : '( .................... )');
-        $pemeriksaJabatan = $klaim->diperiksa_oleh_jabatan ?: 'Head Of HRD';
+        $defaultHrdNama = \App\Models\Setting::getValue('dinas_ttd_hrd_nama', 'Jupiter');
+        $defaultHrdJabatan = \App\Models\Setting::getValue('dinas_ttd_hrd_jabatan', 'Head Of IAD & HRD');
+        $pemeriksaNama = $klaim->diperiksa_oleh_nama ?: (in_array($klaim->status, ['Disetujui', 'Diproses']) ? $defaultHrdNama : '( .................... )');
+        $pemeriksaJabatan = $klaim->diperiksa_oleh_jabatan ?: $defaultHrdJabatan;
     @endphp
 
     <div class="title-block">

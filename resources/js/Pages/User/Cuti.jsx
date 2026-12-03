@@ -4,6 +4,7 @@ import LayoutTemplate from "@/Layouts/LayoutTemplate";
 import { Head, router } from '@inertiajs/react';
 import { toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
+import { useCutiApprovers } from '../../utils/cutiApprovers';
 
 function UserCuti({ jatahCuti = [], pemakaianCuti = {}, paginationLinks = [] }) {
   const cutiList = pemakaianCuti?.data || [];
@@ -11,11 +12,7 @@ function UserCuti({ jatahCuti = [], pemakaianCuti = {}, paginationLinks = [] }) 
   const [showModal, setShowModal] = useState(false);
   const [showFormModal, setShowFormModal] = useState(false);
   const [showPetunjuk, setShowPetunjuk] = useState(true);
-  const [rekanKerja, setRekanKerja] = useState([]);
   const [processing, setProcessing] = useState(false);
-const [approvers, setApprovers] = useState({
-  users: []  // Ganti dengan users saja
-});
   const [formData, setFormData] = useState({
     jatah_cuti_id: '',
     tanggal_mulai: '',
@@ -30,6 +27,8 @@ const [approvers, setApprovers] = useState({
   });
 
   
+  const pilihan = useCutiApprovers(showFormModal, null, setFormData);
+
   const [loadingOverlay, setLoadingOverlay] = useState(false);
   const handlePageChange = (url) => {
   if (url) {
@@ -225,45 +224,6 @@ const SearchableSelect = ({
 
   const [errors, setErrors] = useState({});
 
-  useEffect(() => {
-    if (showFormModal) {
-      fetchRekanKerja();
-      fetchApprovers();
-    }
-  }, [showFormModal]);
-  
-
-   const fetchRekanKerja = async () => {
-  try {
-    const response = await fetch('/cuti/rekan-kerja');
-    const data = await response.json();
-    setRekanKerja(data);
-  } catch (error) {
-    console.error('Error fetching rekan kerja:', error);
-    toast.error('Gagal memuat data rekan kerja.', {
-      position: "top-right",
-      autoClose: 3000,
-    });
-  }
-};
-
-const fetchApprovers = async () => {
-  try {
-    const response = await fetch('/cuti/approvers');
-    const data = await response.json();
-    
-    setApprovers({
-      users: data.users || []
-    });
-  } catch (error) {
-    console.error('Error fetching approvers:', error);
-    toast.error('Gagal memuat data approver.', {
-      position: "top-right",
-      autoClose: 3000,
-    });
-  } 
-};
-
 const openFormModal = () => {
   // Cari periode aktif
   const periodeAktif = jatahCuti.find(j => j.is_current === true);
@@ -395,7 +355,7 @@ const formatHari = (hari) => {
     },
     onError: (errors) => {
       console.error(errors);
-      toast.error('Gagal mengajukan cuti. Periksa kembali form Anda.', {
+      toast.error(errors.error || 'Gagal mengajukan cuti. Periksa kembali form Anda.', {
         position: "top-right",
         autoClose: 4000,
       });
@@ -999,7 +959,7 @@ const formatHari = (hari) => {
                   </h4>
                   <div className="space-y-3">
                     {/* Diketahui Atasan */}
-                    <div>
+                    <div className={pilihan.loaded && !pilihan.atasan.length ? 'hidden' : ''}>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
                         Diketahui Atasan (Supervisor/Manager)
                       </label>
@@ -1007,14 +967,14 @@ const formatHari = (hari) => {
                         name="diketahui_atasan"
                         value={formData.diketahui_atasan}
                         onChange={handleInputChange}
-                        options={approvers.users || []}
+                        options={pilihan.atasan}
                         placeholder="Pilih Atasan"
                         error={errors.diketahui_atasan}
                       />
                     </div>
                     
                     {/* Diketahui HRD */}
-                    <div>
+                    <div className={pilihan.loaded && !pilihan.hrd.length ? 'hidden' : ''}>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
                         Diketahui HRD
                       </label>
@@ -1022,7 +982,7 @@ const formatHari = (hari) => {
                         name="diketahui_hrd"
                         value={formData.diketahui_hrd}
                         onChange={handleInputChange}
-                        options={approvers.users || []}
+                        options={pilihan.hrd}
                         placeholder="Pilih HRD"
                         error={errors.diketahui_hrd}
                       />
@@ -1030,13 +990,13 @@ const formatHari = (hari) => {
                     {/* Disetujui */}
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Disetujui (Direktur/Pimpinan)
+                        Disetujui (Pimpinan)
                       </label>
                       <SearchableSelect
                         name="disetujui"
                         value={formData.disetujui}
                         onChange={handleInputChange}
-                        options={approvers.users || []}
+                        options={pilihan.pimpinan}
                         placeholder="Pilih Pimpinan"
                         error={errors.disetujui}
                       />
@@ -1055,7 +1015,7 @@ const formatHari = (hari) => {
                       name="id_penerima_tugas"
                       value={formData.id_penerima_tugas}
                       onChange={handleInputChange}
-                      options={rekanKerja}
+                      options={pilihan.rekan}
                       placeholder="Pilih Rekan Kerja"
                       error={errors.id_penerima_tugas}
                     />

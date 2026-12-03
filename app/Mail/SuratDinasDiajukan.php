@@ -31,6 +31,8 @@ class SuratDinasDiajukan extends Mailable implements ShouldQueue
     public string $namaRekening;
     public string $nomorRekening;
     public string $namaBank;
+    public string $tahap;
+    public array $riwayat;
 
     public function __construct(SuratDinas $suratDinas)
     {
@@ -59,12 +61,17 @@ class SuratDinasDiajukan extends Mailable implements ShouldQueue
         $this->namaRekening = $suratDinas->nama_rekening ?: '-';
         $this->nomorRekening = $suratDinas->nomor_rekening ?: '-';
         $this->namaBank = $suratDinas->nama_bank ?: '-';
+
+        $flow = app(\App\Services\DinasApproval::class);
+        $slot = $flow->currentSlot($suratDinas);
+        $this->tahap = $slot ? $flow->steps($suratDinas)[$slot]['label'] : '';
+        $this->riwayat = array_values(array_filter($flow->steps($suratDinas), fn ($s) => $s['required'] || $s['status']));
     }
 
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Pengajuan Surat Perjalanan Dinas (SPD) Baru - ' . $this->namaPegawai,
+            subject: 'Menunggu TTD Anda: Surat Perjalanan Dinas - ' . $this->namaPegawai,
         );
     }
 

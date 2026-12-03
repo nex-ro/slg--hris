@@ -176,6 +176,8 @@
         </div>
     @endforeach
 
+    @include('pdf.partials.ttd-absensi')
+
     <div class="footer">
         Laporan Absensi Bulanan - {{ $bulan }} {{ $tahun }} | Tower {{ $tower }} | Halaman {PAGE_NUM} dari {PAGE_COUNT}
     </div>

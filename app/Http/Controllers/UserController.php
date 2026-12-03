@@ -1,6 +1,9 @@
 <?php
 
 namespace App\Http\Controllers;
+
+use App\Models\OrgOption;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 use Illuminate\Http\Request;
@@ -49,6 +52,8 @@ class UserController extends Controller
     }
    public function pegawaiHead($divisi)
 {
+    abort_unless(auth()->user()->canViewDivision($divisi), 403, 'Anda bukan head divisi ini.');
+
     $divisiName = str_replace('-', ' ', $divisi);
     $divisiName = ucwords($divisiName);
     
@@ -59,9 +64,17 @@ class UserController extends Controller
 }
 
 
+    /** Daftar pegawai untuk head: hanya divisi yang ia pimpin, hanya baca. */
+    public function getPegawaiHead(Request $request)
+{
+    abort_unless($request->user()->canViewDivision($request->input('filterDivisi')), 403, 'Anda bukan head divisi ini.');
+
+    return $this->getPegawai($request);
+}
+
     public function getPegawai(Request $request)
 {
-    $query = User::query();
+    $query = User::with(['roles', 'positions']);
 
     // ✅ TAMBAHAN: Filter berdasarkan status (active/resign)
     if ($request->has('status')) {
@@ -74,7 +87,10 @@ class UserController extends Controller
 
     // Filter Divisi dari params
     if ($request->has('filterDivisi') && $request->filterDivisi != '') {
-        $query->where('divisi', $request->filterDivisi);
+        $query->where(function ($q) use ($request) {
+            $q->where('divisi', $request->filterDivisi)
+              ->orWhereHas('positions', fn ($p) => $p->where('divisi', $request->filterDivisi));
+        });
     }
 
     // Search
@@ -138,7 +154,21 @@ class UserController extends Controller
         ->orderBy('jabatan')
         ->pluck('jabatan');
 
+    $actor = $request->user();
+
+    // Role tambahan = semua role selain role utama (users.role)
+    $users->getCollection()->each(function (User $u) use ($actor) {
+        $u->setAttribute('bisa_diubah', $actor->canManage($u));
+        $primary = strtolower(trim((string) $u->role));
+        $u->setAttribute('extra_roles', $u->roles->pluck('name')->reject(fn ($n) => $n === $primary)->values());
+    });
+
     return response()->json([
+        'roleOptions' => \Spatie\Permission\Models\Role::orderBy('name')
+            ->when(!$actor->isAdmin(), fn ($q) => $q->where('name', '!=', 'admin'))
+            ->pluck('name'),
+        'divisiOptions' => OrgOption::names('divisi'),
+        'jabatanOptions' => OrgOption::names('jabatan'),
         'users' => [
             'data' => $users->items(),
             'current_page' => $users->currentPage(),
@@ -180,8 +210,132 @@ class UserController extends Controller
         ]);
     }
 
+    /**
+     * Role tambahan & jabatan tambahan dikirim sebagai JSON karena form memakai FormData.
+     */
+    private function validateAssignments(Request $request, ?User $user = null): array
+    {
+        foreach (['extra_roles', 'positions'] as $key) {
+            if (is_string($request->input($key))) {
+                $request->merge([$key => json_decode($request->input($key), true)]);
+            }
+        }
+
+        // Hanya boleh memilih dari daftar; nilai lama milik pegawai ini tetap diterima
+        $allowed = fn (string $type) => Rule::in(array_values(array_unique(array_filter([
+            ...OrgOption::names($type),
+            $user?->{$type},
+            ...($user ? $user->positions->pluck($type)->all() : []),
+        ]))));
+
+        $request->validate([
+            'divisi' => ['required', $allowed('divisi')],
+            'jabatan' => ['required', $allowed('jabatan')],
+        ], [
+            'divisi.in' => 'Pilih divisi dari daftar.',
+            'jabatan.in' => 'Pilih jabatan dari daftar.',
+        ]);
+
+        return $request->validate([
+            'primary_is_head' => 'sometimes|boolean',
+            'primary_is_manager' => 'sometimes|boolean',
+            'primary_is_spv' => 'sometimes|boolean',
+            'extra_roles' => 'sometimes|array',
+            'extra_roles.*' => 'string|exists:roles,name',
+            'positions' => 'sometimes|array|max:20',
+            'positions.*.jabatan' => ['required', 'string', $allowed('jabatan')],
+            'positions.*.divisi' => ['required', 'string', $allowed('divisi')],
+            'positions.*.is_head' => 'boolean',
+            'positions.*.is_manager' => 'boolean',
+            'positions.*.is_spv' => 'boolean',
+        ], [
+            'positions.*.jabatan.required' => 'Jabatan tambahan wajib diisi.',
+            'positions.*.divisi.required' => 'Divisi tambahan wajib diisi.',
+            'positions.*.jabatan.in' => 'Pilih jabatan dari daftar.',
+            'positions.*.divisi.in' => 'Pilih divisi dari daftar.',
+        ]);
+    }
+
+    /** Hanya admin yang boleh mengubah dirinya sendiri, mengubah admin lain, atau memberi role admin. */
+    private function assertAllowed(Request $request, array $assignments, ?User $target = null): void
+    {
+        $actor = $request->user();
+        if ($actor->isAdmin()) {
+            return;
+        }
+
+        if ($target && !$actor->canManage($target)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'role' => (int) $target->id === (int) $actor->id
+                    ? 'Anda tidak bisa mengubah data sendiri. Minta admin untuk mengubahnya.'
+                    : 'Data admin hanya bisa diubah oleh admin.',
+            ]);
+        }
+
+        $roles = array_map(
+            fn ($r) => strtolower(trim((string) $r)),
+            [$request->input('role'), ...($assignments['extra_roles'] ?? [])]
+        );
+        if (in_array('admin', $roles, true)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'role' => 'Role admin hanya bisa diberikan oleh admin.',
+            ]);
+        }
+    }
+
+    /** Eksekutif tidak perlu mengisi data kerja. */
+    private function towerRules(Request $request): array
+    {
+        $roles = [$request->input('role'), ...(array) $request->input('extra_roles', [])];
+        $eksekutif = in_array('eksekutif', array_map(fn ($r) => strtolower(trim((string) $r)), $roles), true);
+
+        return [$eksekutif ? 'nullable' : 'required', 'string'];
+    }
+
+    /** Satu divisi hanya boleh dipimpin satu head. Dipanggil di dalam transaksi agar bisa dibatalkan. */
+    private function assertSingleHead(User $user): void
+    {
+        $user = User::with(['roles', 'positions'])->find($user->id);
+
+        if (!$user->active || $user->tanggal_keluar) {
+            return;
+        }
+
+        $others = User::with(['roles', 'positions'])
+            ->where('id', '!=', $user->id)->where('active', 1)->whereNull('tanggal_keluar')->get();
+
+        foreach ($user->headDivisions() as $divisi) {
+            $current = $others->first(fn ($other) => $other->isHeadOf($divisi));
+
+            if ($current) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'positions' => "Divisi {$divisi} sudah memiliki head: {$current->name}. Lepas dulu centang Head pada pegawai tersebut.",
+                ]);
+            }
+        }
+    }
+
+    private function savePositions(User $user, array $positions): void
+    {
+        $user->positions()->delete();
+
+        collect($positions)
+            ->map(fn ($p) => [
+                'jabatan' => trim($p['jabatan']),
+                'divisi' => trim($p['divisi']),
+                'is_head' => (bool) ($p['is_head'] ?? false),
+                'is_manager' => (bool) ($p['is_manager'] ?? false),
+                'is_spv' => (bool) ($p['is_spv'] ?? false),
+            ])
+            ->unique(fn ($p) => strtolower($p['jabatan'] . '|' . $p['divisi']))
+            ->each(fn ($p) => $user->positions()->create($p));
+    }
+
     public function store(Request $request)
     {
+        $assignments = $this->validateAssignments($request);
+        $this->assertAllowed($request, $assignments);
+
         $validated = $request->validate([
             'id' => 'required|integer|unique:users,id', 
             'name' => 'required|string|max:255',
@@ -194,7 +348,7 @@ class UserController extends Controller
 
             'divisi' => 'required|string|max:255',
             'jabatan' => 'required|string|max:255',
-            'tower' => 'required|string',
+            'tower' => $this->towerRules($request),
             'keterangan' => 'nullable|string',
             'ttd' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048'
         ], [
@@ -210,7 +364,20 @@ class UserController extends Controller
             $validated['ttd'] = $filename;
         }
 
-        User::create($validated);
+        DB::transaction(function () use ($validated, $assignments) {
+            $validated['primary_is_head'] = $assignments['primary_is_head'] ?? null;
+            $validated['primary_is_manager'] = (bool) ($assignments['primary_is_manager'] ?? false);
+            $validated['primary_is_spv'] = (bool) ($assignments['primary_is_spv'] ?? false);
+            $createdUser = User::create($validated);
+            if (!empty($validated['role'])) {
+                $roleName = strtolower(trim($validated['role']));
+                \Spatie\Permission\Models\Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
+                $createdUser->syncRoles(array_values(array_unique([$roleName, ...($assignments['extra_roles'] ?? [])])));
+            }
+            $this->savePositions($createdUser, $assignments['positions'] ?? []);
+
+            $this->assertSingleHead($createdUser);
+        });
 
         return redirect()->back()->with('success', 'Pegawai berhasil ditambahkan');
     }
@@ -218,6 +385,8 @@ class UserController extends Controller
     public function update(Request $request, $id)
     {
         $user = User::findOrFail($id);
+        $assignments = $this->validateAssignments($request, $user);
+        $this->assertAllowed($request, $assignments, $user);
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -231,7 +400,7 @@ class UserController extends Controller
             'divisi' => 'required|string|max:255',
             'jabatan' => 'required|string|max:255',
             'keterangan' => 'nullable|string',
-            'tower' => 'required|string',
+            'tower' => $this->towerRules($request),
             'ttd' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048'
         ]);
         if (!empty($validated['password'])) {
@@ -251,7 +420,37 @@ class UserController extends Controller
             $validated['ttd'] = $filename;
         }
 
-        $user->update($validated);
+        DB::transaction(function () use ($user, $validated, $assignments) {
+            $oldRole = strtolower(trim((string) $user->role));
+            foreach (['primary_is_head', 'primary_is_manager', 'primary_is_spv'] as $flag) {
+                if (array_key_exists($flag, $assignments)) {
+                    $validated[$flag] = (bool) $assignments[$flag];
+                }
+            }
+            $user->update($validated);
+            if (!empty($validated['role'])) {
+                $roleName = strtolower(trim($validated['role']));
+                \Spatie\Permission\Models\Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
+
+                if (array_key_exists('extra_roles', $assignments)) {
+                    $roles = array_values(array_unique([$roleName, ...$assignments['extra_roles']]));
+                } else {
+                    // Tanpa daftar role tambahan: ganti role utama saja, sisanya dipertahankan
+                    $roles = $user->getRoleNames()
+                        ->reject(fn ($name) => $roleName !== $oldRole && $name === $oldRole)
+                        ->push($roleName)
+                        ->unique()
+                        ->values()
+                        ->all();
+                }
+                $user->syncRoles($roles);
+            }
+            if (array_key_exists('positions', $assignments)) {
+                $this->savePositions($user, $assignments['positions']);
+            }
+
+            $this->assertSingleHead($user);
+        });
 
         return redirect()->back()->with('success', 'Pegawai berhasil diupdate');
     }
@@ -259,6 +458,10 @@ class UserController extends Controller
     public function destroy($id)
     {
         $user = User::findOrFail($id);
+
+        if (!auth()->user()->canManage($user)) {
+            return back()->withErrors(['error' => 'Anda tidak bisa menghapus data sendiri atau data admin.']);
+        }
         
         if ($user->ttd) {
             Storage::disk('public')->delete('ttd/' . $user->ttd);
@@ -399,22 +602,6 @@ class UserController extends Controller
     ]);
 }
 
-public function getApprovers()
-{
-    $user = auth()->user();
-    
-    // Ambil semua user aktif (bukan resign) kecuali diri sendiri
-    $allUsers = User::where('active', 1)
-        ->whereNull('tanggal_keluar')
-        ->where('id', '!=', $user->id)
-        ->orderBy('name')
-        ->get(['id', 'name', 'jabatan', 'divisi']);
-    
-    return response()->json([
-        'users' => $allUsers
-    ]);
-}
-
 public function getPimpinan()
 {
     $user = auth()->user();
@@ -425,7 +612,9 @@ public function getPimpinan()
         ->where('id', '!=', $user->id)
         ->where(function($query) {
             $query->whereIn('jabatan', ['head', 'direksi', 'ceo', 'cfo', 'coo', 'cto'])
-                  ->orWhereIn('role', ['eksekutif', 'head', 'it']);  // ✅ Pakai whereIn untuk array
+                  ->orWhere(fn ($q) => $q->withAnyRoleName(['eksekutif', 'head', 'it']))
+                  ->orWhere('primary_is_head', true)
+                  ->orWhereHas('positions', fn ($q) => $q->where('is_head', true));
         })
         ->select('id', 'name', 'jabatan', 'divisi')
         ->orderBy('name')
@@ -440,6 +629,10 @@ public function getPimpinan()
     public function sendInvitation($id)
     {
         $user = User::findOrFail($id);
+
+        if ($user->isAdmin() && !auth()->user()->isAdmin()) {
+            return response()->json(['success' => false, 'message' => 'Undangan untuk admin hanya bisa dikirim oleh admin.'], 403);
+        }
 
         if (empty($user->email)) {
             return response()->json([

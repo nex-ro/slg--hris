@@ -11,8 +11,10 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 
-class SummaryKetepatanSheet implements FromArray, WithTitle, WithStyles
+class SummaryKetepatanSheet implements FromArray, WithTitle, WithStyles, \Maatwebsite\Excel\Concerns\WithEvents
 {
+    use \App\Exports\Concerns\SignsSheet;
+
     protected $dataPerTanggal;
     protected $users;
     protected $bulan;

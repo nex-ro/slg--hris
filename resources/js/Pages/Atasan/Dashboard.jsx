@@ -14,20 +14,24 @@ const DashboardHead = ({
   monthlyTable, 
   lateTrendData, 
   late3TimesData, 
-  summaryStats 
+  summaryStats,
+  divisions = [] 
 }) => {
   const currentDate = new Date();
   const [localFilters, setLocalFilters] = useState({
     periodType: filters?.periodType || 'month',
     month: filters?.month || currentDate.getMonth() + 1,
     year: filters?.year || currentDate.getFullYear(),
-    userId: filters?.userId || ''
+    userId: filters?.userId || '',
+    divisi: filters?.divisi || ''
   });
 
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   const handleFilterChange = (key, value) => {
     const newFilters = { ...localFilters, [key]: value };
+    // Ganti divisi: pilihan anggota tim lama tidak berlaku lagi
+    if (key === 'divisi') newFilters.userId = '';
     setLocalFilters(newFilters);
     
     const params = new URLSearchParams();
@@ -35,6 +39,7 @@ const DashboardHead = ({
     if (newFilters.month) params.append('month', newFilters.month);
     if (newFilters.year) params.append('year', newFilters.year);
     if (newFilters.userId) params.append('userId', newFilters.userId);
+    if (newFilters.divisi) params.append('divisi', newFilters.divisi);
     
     window.location.href = `?${params.toString()}`;
   };
@@ -121,6 +126,27 @@ const DashboardHead = ({
               Filter Data
             </h2>
             
+            {divisions.length > 1 && (
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-gray-700 mb-2">Divisi yang dipimpin</label>
+                <div className="flex flex-wrap gap-2">
+                  {divisions.map((d) => (
+                    <button
+                      key={d}
+                      onClick={() => handleFilterChange('divisi', d)}
+                      className={`px-4 py-2 rounded-lg font-medium transition-all ${
+                        userInfo?.divisi === d
+                          ? 'bg-blue-600 text-white shadow-md'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Period Type Selection */}
             <div className="mb-4">
               <label className="block text-sm font-medium text-gray-700 mb-2">Tipe Periode</label>

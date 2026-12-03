@@ -1,3 +1,4 @@
+import { buildMenu, divisionItem, dashboardDivisions } from '@/utils/menu';
 import React, { useState, useRef, useEffect } from 'react';
 import { Link, usePage } from '@inertiajs/react';
 import {
@@ -7,7 +8,8 @@ import {
   Umbrella,
   UmbrellaIcon,
   Cpu,
-  Package
+  Package,
+  Shield
 } from 'lucide-react';
 import { ToastContainer } from 'react-toastify';
 
@@ -66,19 +68,21 @@ const DashboardLayouts = ({ children }) => {
           { icon: ClipboardCheck, label: 'Claim Dinas', href: '/dinas-luar/pencatatan' },
         ],
       },
+      { icon: Shield, label: 'Role & Akses', href: '/roles' },
     ];
 
     const headMenu = [
       { icon: LayoutDashboard, label: 'Dashboard', href: '/HEAD/dashboard' },
-      { icon: Users, label: 'Pegawai', href: userDivisi ? `/pegawai/${userDivisi.toLowerCase().replace(/\s+/g, '-')}` : '/pegawai/list' },
-      { icon: Calendar, label: 'List Absensi', href: userDivisi ? `/absensi/list/${userDivisi.toLowerCase().replace(/\s+/g, '-')}` : '/absensi/list' },
+      divisionItem({ icon: Users, label: 'Pegawai' }, '/pegawai', dashboardDivisions(auth), '/pegawai/list'),
+      
+      divisionItem({ icon: Calendar, label: 'List Absensi' }, '/absensi/list', dashboardDivisions(auth), '/absensi/list'),
       {
         icon: FileText,
         label: 'Perizinan',
         href: '/perizinan',
         subItems: [
-          { icon: Thermometer, label: 'Sakit', href: '/perizinan/sakit' },
-          { icon: CalendarClock, label: 'Keluar Kantor', href: '/perizinan/keluar-kantor' },
+          { icon: Thermometer, label: 'Sakit Saya', href: '/pegawai/sakit' },
+          { icon: CalendarClock, label: 'Izin & Persetujuan', href: '/pegawai/izin' },
           { icon: UmbrellaIcon, label: 'Izin Cuti', href: '/head/cuti' },
         ],
       },
@@ -110,30 +114,10 @@ const DashboardLayouts = ({ children }) => {
           { icon: ClipboardCheck, label: 'Claim Dinas', href: '/dinas-luar/pencatatan' },
         ],
       },
+      { icon: Shield, label: 'Role & Akses', href: '/roles' },
     ];
 
-    // Return menu based on user role
-    const normalizedRole = userRole?.toLowerCase();
-    let baseMenu = hrdMenu;
-    if (normalizedRole === 'pegawai' || normalizedRole === 'karyawan' || normalizedRole === 'employee' || normalizedRole === 'site') {
-      baseMenu = pegawaiMenu;
-    } else if (normalizedRole === 'hrd') {
-      baseMenu = hrdMenu;
-    } else if (normalizedRole === 'atasan' || normalizedRole === 'head') {
-      baseMenu = headMenu;
-    } else if (normalizedRole === 'eksekutif' || normalizedRole === 'it') {
-      baseMenu = headMenu;
-    }
-
-    // Fitur Inventaris hanya untuk Eksekutif dan IT
-    if (normalizedRole === 'eksekutif' || normalizedRole === 'it') {
-      const inventarisMenu = { icon: Package, label: 'Inventaris', href: '/inventaris' };
-      if (!baseMenu.some(item => item.href === '/inventaris')) {
-        return [...baseMenu, inventarisMenu];
-      }
-    }
-
-    return baseMenu;
+    return buildMenu(auth, { hrdMenu, headMenu, pegawaiMenu }, { group: Users, inventaris: Package });
   };
 
   const menuItems = getMenuItems();

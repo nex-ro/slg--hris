@@ -13,8 +13,10 @@ use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use Carbon\Carbon;
 
-class AbsensiPerTanggalSheet implements FromCollection, WithHeadings, WithTitle, WithStyles, WithColumnWidths
+class AbsensiPerTanggalSheet implements FromCollection, WithHeadings, WithTitle, WithStyles, WithColumnWidths, \Maatwebsite\Excel\Concerns\WithEvents
 {
+    use \App\Exports\Concerns\SignsSheet;
+
     protected $data;
     protected $tanggal;
     protected $hari;

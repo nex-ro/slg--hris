@@ -25,6 +25,8 @@ class AbsensiController extends Controller
 {
     public function absensiHead($divisi)
     {
+        abort_unless(auth()->user()->canViewDivision($divisi), 403, 'Anda bukan head divisi ini.');
+
             $divisiName = str_replace('-', ' ', $divisi);
     $divisiName = ucwords($divisiName);
         return Inertia::render('Atasan/Absensi', [
@@ -38,7 +40,28 @@ class AbsensiController extends Controller
     {
         return Inertia::render('User/Absensi', []);
     }
-        public function absensi()
+
+    public function absensiPegawaiDetail($id)
+    {
+        $targetUser = \App\Models\User::findOrFail($id);
+
+        return Inertia::render('Hrd/DetailAbsensiPegawai', [
+            'targetUser' => [
+                'id' => $targetUser->id,
+                'name' => $targetUser->name,
+                'email' => $targetUser->email,
+                'role' => $targetUser->role,
+                'divisi' => $targetUser->divisi,
+                'jabatan' => $targetUser->jabatan,
+                'tower' => $targetUser->tower,
+                'tmk' => $targetUser->tmk,
+                'tanggal_keluar' => $targetUser->tanggal_keluar,
+                'active' => $targetUser->active,
+            ]
+        ]);
+    }
+
+    public function absensi()
     {
         return Inertia::render('Hrd/Absensi', []);
     }

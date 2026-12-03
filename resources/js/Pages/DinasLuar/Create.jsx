@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Head, usePage, router, Link } from '@inertiajs/react';
 import LayoutTemplate from '@/Layouts/LayoutTemplate';
 import {
@@ -8,7 +8,7 @@ import {
 import { toast, ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 
-export default function CreatePengajuan({ approvers = [] }) {
+export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = null, dariDivisiSendiri = false, direkturOptions = [], pemohonHead = false, punyaDivisiHead = false }) {
   const { auth = {} } = usePage().props;
   const currentUser = auth.user || null;
   const isLoggedIn = !!currentUser;
@@ -17,11 +17,27 @@ export default function CreatePengajuan({ approvers = [] }) {
     ? currentUser.jabatan
     : 'Staff';
 
+  // Pengajuan Head: pemberi tugas Direktur. Selain itu Head, Manager & SPV divisi pemohon
+  // (bawaan head divisi utama), atau semua bila divisinya tidak punya.
+  const pilihanUntuk = (jabatan) => {
+    const suratHead = pemohonHead || (jabatan === 'Head' && (!currentUser || punyaDivisiHead));
+    const direktur = suratHead && direkturOptions.length > 0;
+    const options = direktur ? direkturOptions : atasanOptions;
+    const bawaan = direktur ? direkturOptions[0] : atasanOptions.find(a => a.id === defaultAtasanId);
+
+    return {
+      direktur,
+      options,
+      bawaan,
+      nilai: { pemberi_tugas_id: bawaan ? String(bawaan.id) : '', pemberi_tugas: bawaan ? bawaan.name : '' },
+    };
+  };
+
   const [formData, setFormData] = useState({
     email: currentUser?.email || '',
     nama_lengkap: currentUser?.name || '',
     jabatan: defaultJabatan,
-    pemberi_tugas: '',
+    ...pilihanUntuk(defaultJabatan).nilai,
     tanggal_berangkat: '',
     tanggal_kembali: '',
     tujuan: '',
@@ -35,6 +51,16 @@ export default function CreatePengajuan({ approvers = [] }) {
     nomor_rekening: '-',
     nama_bank: '-',
   });
+
+  const pilihan = pilihanUntuk(formData.jabatan);
+  const pakaiPilihan = pilihan.options.length > 0;
+
+  // Daftar berubah saat jabatan diganti: pilihan yang tidak lagi tersedia dikembalikan ke bawaan
+  useEffect(() => {
+    if (pakaiPilihan && !pilihan.options.some(a => String(a.id) === formData.pemberi_tugas_id)) {
+      setFormData(prev => ({ ...prev, ...pilihan.nilai }));
+    }
+  }, [formData.jabatan, formData.pemberi_tugas_id]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
@@ -79,6 +105,14 @@ export default function CreatePengajuan({ approvers = [] }) {
   const handleSubmit = (e) => {
     e.preventDefault();
 
+    if (pakaiPilihan && (!currentUser || formData.jabatan !== 'Head') && !formData.pemberi_tugas_id) {
+      toast.warning('Pilih Pemberi Tugas (Atasan Langsung)!');
+      return;
+    }
+    if (!currentUser && !formData.pemberi_tugas.trim()) {
+      toast.warning('Pemberi Tugas (Atasan Langsung) wajib diisi!');
+      return;
+    }
     if (!formData.tanggal_berangkat) {
       toast.warning('Tanggal berangkat wajib diisi!');
       return;
@@ -127,7 +161,7 @@ export default function CreatePengajuan({ approvers = [] }) {
       email: currentUser?.email || '',
       nama_lengkap: currentUser?.name || '',
       jabatan: defaultJabatan,
-      pemberi_tugas: '',
+      ...pilihanUntuk(defaultJabatan).nilai,
       tanggal_berangkat: '',
       tanggal_kembali: '',
       tujuan: '',
@@ -361,20 +395,49 @@ export default function CreatePengajuan({ approvers = [] }) {
           <div className="bg-white rounded-lg border border-[#dadce0] p-6 shadow-sm space-y-3 transition-colors focus-within:border-[#673ab7]">
             <div>
               <label className="block text-sm sm:text-base font-normal text-[#202124]">
-                Pemberi Tugas
+                Pemberi Tugas (Atasan Langsung){!currentUser && <span className="text-[#d93025]"> *</span>}
               </label>
               <p className="text-xs text-[#5f6368] mt-1">
-                Nama Lengkap Atasan Langsung yang Menugaskan
+                {pilihan.direktur
+                  ? 'Pengajuan Head: pemberi tugas adalah Direktur.'
+                  : dariDivisiSendiri
+                  ? 'Head, Manager, atau SPV divisi Anda. Yang dipilih meng-ACC pertama.'
+                  : pakaiPilihan
+                    ? 'Pilih Head, Manager, atau SPV yang menugaskan.'
+                    : 'Belum ada Head, Manager, atau SPV terdaftar. Ketik nama lengkap atasan.'}
               </p>
             </div>
-            <input
-              type="text"
-              name="pemberi_tugas"
-              value={formData.pemberi_tugas}
-              onChange={handleInputChange}
-              placeholder="Jawaban Anda"
-              className="w-full text-sm border-0 border-b border-[#dadce0] pb-2 px-0 text-[#202124] placeholder-[#70757a] focus:ring-0 focus:border-[#673ab7] transition-all bg-transparent"
-            />
+            {pakaiPilihan ? (
+              <select
+                value={formData.pemberi_tugas_id}
+                onChange={(e) => {
+                  const matched = pilihan.options.find(a => String(a.id) === e.target.value);
+                  setFormData(prev => ({
+                    ...prev,
+                    pemberi_tugas_id: e.target.value,
+                    pemberi_tugas: matched ? matched.name : '',
+                  }));
+                }}
+                className="w-full text-sm border border-[#dadce0] rounded-lg px-3 py-2 text-[#202124] focus:ring-2 focus:ring-[#673ab7] focus:border-[#673ab7] bg-white"
+              >
+                {!pilihan.bawaan && <option value="">-- Pilih Head / Manager / SPV --</option>}
+                {pilihan.options.map(a => (
+                  <option key={a.id} value={a.id}>{a.name} - {a.peran}</option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                name="pemberi_tugas"
+                value={formData.pemberi_tugas}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setFormData(prev => ({ ...prev, pemberi_tugas: val, pemberi_tugas_id: '' }));
+                }}
+                placeholder="Nama lengkap atasan..."
+                className="w-full text-sm border-0 border-b border-[#dadce0] pb-2 px-0 text-[#202124] placeholder-[#70757a] focus:ring-0 focus:border-[#673ab7] transition-all bg-transparent"
+              />
+            )}
           </div>
 
           {/* Card: Tanggal Berangkat */}

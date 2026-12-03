@@ -95,7 +95,7 @@ class SakitController extends Controller
     private function queueSakitNotification(Sakit $sakit): void
     {
         try {
-            $hrdEmails = User::where('role', 'hrd')
+            $hrdEmails = User::withAnyRoleName('hrd')
                 ->where('active', 1)
                 ->whereNull('tanggal_keluar')
                 ->whereNotNull('email')
@@ -158,6 +158,10 @@ class SakitController extends Controller
  */
 public function adminStore(Request $request)
 {
+        if ($request->input('status', 'Diproses') !== 'Diproses' && $this->milikSendiri($request->input('uid'))) {
+            return $this->tolakMilikSendiri();
+        }
+
     $request->validate([
         'uid' => 'required|exists:users,id',
         'tanggal_mulai' => 'required|date',
@@ -310,6 +314,10 @@ public function adminStore(Request $request)
 
     public function updateStatus(Request $request, $id)
 {
+        if ($this->milikSendiri(Sakit::findOrFail($id)->uid)) {
+            return $this->tolakMilikSendiri();
+        }
+
     $request->validate([
         'status' => 'required|in:Diproses,Disetujui,Ditolak',
     ]);
@@ -345,7 +353,7 @@ public function download($id)
     $sakit = Sakit::findOrFail($id);
     
     // Cek authorization: user hanya bisa download miliknya, admin bisa download semua
-    if (Auth::user()->role !== 'admin' && $sakit->uid !== Auth::id()) {
+    if (!Auth::user()->hasAnyRoleName('admin') && $sakit->uid !== Auth::id()) {
         abort(403, 'Unauthorized');
     }
     
@@ -392,6 +400,10 @@ public function admin()
 
 public function adminUpdate(Request $request, $id)
 {
+        if ($this->milikSendiri(Sakit::findOrFail($id)->uid)) {
+            return $this->tolakMilikSendiri();
+        }
+
     $sakit = Sakit::findOrFail($id);
 
     $request->validate([
@@ -463,4 +475,17 @@ public function adminDestroy($id)
             'success' => 'Data izin sakit berhasil dihapus'
         ]);
 }
+
+    /** HRD tidak memproses izin sakitnya sendiri (kecuali admin). */
+    private function milikSendiri($uid): bool
+    {
+        return (int) $uid === (int) Auth::id() && !Auth::user()->isAdmin();
+    }
+
+    private function tolakMilikSendiri()
+    {
+        $pesan = 'Anda tidak dapat memproses izin sakit milik sendiri. Minta HRD lain atau admin.';
+
+        return redirect()->route('sakit.admin')->with('flash', ['error' => $pesan])->withErrors(['error' => $pesan]);
+    }
 }

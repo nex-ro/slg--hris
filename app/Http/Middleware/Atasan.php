@@ -20,8 +20,8 @@ class atasan
             return redirect('/');
         }
 
-        $role = strtolower(Auth::user()->role ?? '');
-        if (!in_array($role, ['head', 'eksekutif', 'it'], true)) {
+        $user = Auth::user();
+        if (!$user->hasAnyRoleName(['admin', 'head', 'eksekutif', 'it']) && !$user->isHead()) {
             return redirect('/');
         }
         return $next($request);

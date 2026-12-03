@@ -3,7 +3,9 @@ import { Head, router } from '@inertiajs/react';
 import { Search, Plus, Edit2, Trash2, X, Calculator, CheckCircle, XCircle, Eye, Clock, User, Save, Download } from 'lucide-react';
 import LayoutTemplate from '@/Layouts/LayoutTemplate';
 import { toast } from 'react-toastify';
+import { confirmToast, alertToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
+import { useCutiApprovers, labelPilihan } from '../../utils/cutiApprovers';
 
 function Cuti({ jatahCuti, users, tahunList, filters = {}, pemakaianCuti = [], auth }) {
   const [showModal, setShowModal] = useState(false);
@@ -80,7 +82,7 @@ const calculatePendingCuti = (userId, jatahCutiId) => {
   return totalPending;
 };
   const currentUserRole = auth?.user?.role;
-  const isHeadRole = currentUserRole === 'head';
+  const isHeadRole = (auth?.roles || []).includes('head') && !(auth?.roles || []).includes('hrd');
 
   const [showManualCutiModal, setShowManualCutiModal] = useState(false);
   const [manualCutiData, setManualCutiData] = useState({
@@ -255,7 +257,7 @@ const showToast = (message, type) => {
   }
 };
 
-const handleDeletePengajuan = (cutiId) => {
+const handleDeletePengajuan = async (cutiId) => {
   const cuti = pemakaianCutiArray.find(c => c.id === cutiId);
   
   if (!cuti) {
@@ -275,7 +277,7 @@ const handleDeletePengajuan = (cutiId) => {
     `Tanggal: ${formatDate(cuti.tanggal_mulai)} - ${formatDate(cuti.tanggal_selesai)}\n` +
     `Status: ${statusText}`;
 
-  if (confirm(confirmMessage)) {
+  if (await confirmToast(confirmMessage)) {
     setLoadingOverlay(true);
     router.delete(route('cuti.destroy-pengajuan', cutiId), {
       onSuccess: () => {
@@ -293,16 +295,10 @@ const handleDeletePengajuan = (cutiId) => {
         }
       }
     });
+    return true;
   }
+  return false;
 };
-
-const getAvailableApprovers = (selectedUserId) => {
-  if (!selectedUserId) return users;
-  return users.filter(user => 
-    parseInt(user.id) !== parseInt(selectedUserId) 
-  );
-};
-
 
 const [formData, setFormData] = useState({
   // ... state yang sudah ada ...
@@ -319,6 +315,7 @@ const [formData, setFormData] = useState({
 });
 
 const [workDays, setWorkDays] = useState(0);
+  const pilihan = useCutiApprovers(showFormModalAdmin, selectedUserForCuti?.user?.id, setFormData);
 // Function untuk buka modal edit status
 const openEditStatusModal = (cuti) => {
   setSelectedCutiForEdit(cuti);
@@ -888,8 +885,8 @@ if (selectedJatahCuti && parseFloat(selectedJatahCuti.sisa_efektif) < workDays) 
 
 
 
-const handleDelete = (id) => {
-  if (confirm('Apakah Anda yakin ingin menghapus data ini?')) {
+const handleDelete = async (id) => {
+  if (await confirmToast('Apakah Anda yakin ingin menghapus data jatah cuti ini?')) {
     setLoadingOverlay(true); // ← TAMBAH INI
     router.delete(route('hrd.cuti.destroy', id), {
       onSuccess: () => {
@@ -902,7 +899,9 @@ const handleDelete = (id) => {
         showToast('Terjadi kesalahan saat menghapus data', 'error'); // ← TAMBAH INI
       }
     });
+    return true;
   }
+  return false;
 };
 
   const handleApproval = (cutiId, approvalType, status) => {
@@ -1142,12 +1141,12 @@ const fetchWithCsrf = async (url, options = {}, retries = 1) => {
         response = await fetch(url, defaultOptions);
         
         if (response.status === 419) {
-          alert('Session telah berakhir. Halaman akan di-refresh.');
+          await alertToast('Session telah berakhir. Halaman akan di-refresh.', 'warning');
           window.location.reload();
           throw new Error('CSRF token masih invalid');
         }
       } else {
-        alert('Gagal memperbarui session. Halaman akan di-refresh.');
+        await alertToast('Gagal memperbarui session. Halaman akan di-refresh.', 'error');
         window.location.reload();
         throw new Error('Gagal mendapatkan CSRF token baru');
       }
@@ -2539,11 +2538,8 @@ const handlePageChangePengajuan = (page) => {
                               <Edit2 className="w-4 h-4" />
                             </button>
                             <button
-                              onClick={() => {
-                                if (confirm('Apakah Anda yakin ingin menghapus data jatah cuti ini?')) {
-                                  handleDelete(cuti.id);
-                                  closeUserDetailModal();
-                                }
+                              onClick={async () => {
+                                if (await handleDelete(cuti.id)) closeUserDetailModal();
                               }}
                               className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                               title="Hapus"
@@ -2695,11 +2691,8 @@ const handlePageChangePengajuan = (page) => {
                         
                         {(cuti.status_final === 'ditolak' || cuti.status_final ==='diproses')&& (
                           <button
-                            onClick={() => {
-                              if (confirm('Apakah Anda yakin ingin menghapus pengajuan cuti ini?')) {
-                                handleDeletePengajuan(cuti.id);
-                                closeUserDetailModal();
-                              }
+                            onClick={async () => {
+                              if (await handleDeletePengajuan(cuti.id)) closeUserDetailModal();
                             }}
                             className="flex items-center gap-1 px-3 py-1 text-xs bg-red-600 text-white rounded hover:bg-red-700 transition-colors"
                           >
@@ -2981,7 +2974,7 @@ const handlePageChangePengajuan = (page) => {
   
   <div className="space-y-3">
     {/* Diketahui Atasan */}
-    <div>
+    <div className={pilihan.loaded && !pilihan.atasan.length ? 'hidden' : ''}>
       <label className="block text-sm font-medium text-gray-700 mb-2">
         Diketahui Atasan
       </label>
@@ -2992,16 +2985,14 @@ const handlePageChangePengajuan = (page) => {
         className="w-full px-4 py-2 border border-gray-300 rounded-lg"
       >
         <option value="">Pilih Atasan</option>
-        {getAvailableApprovers(selectedUserForCuti.user.id).map((user) => (
-          <option key={user.id} value={user.id}>
-            {user.name}
-          </option>
-        ))}
+        {pilihan.atasan.map((o) => (
+<option key={o.id} value={o.id}>{labelPilihan(o)}</option>
+))}
       </select>
     </div>
     
     {/* Diketahui HRD */}
-    <div>
+    <div className={pilihan.loaded && !pilihan.hrd.length ? 'hidden' : ''}>
       <label className="block text-sm font-medium text-gray-700 mb-2">
         Diketahui HRD
       </label>
@@ -3012,11 +3003,9 @@ const handlePageChangePengajuan = (page) => {
         className="w-full px-4 py-2 border border-gray-300 rounded-lg"
       >
         <option value="">Pilih HRD</option>
-        {getAvailableApprovers(selectedUserForCuti.user.id).map((user) => (
-          <option key={user.id} value={user.id}>
-            {user.name}
-          </option>
-        ))}
+        {pilihan.hrd.map((o) => (
+<option key={o.id} value={o.id}>{labelPilihan(o)}</option>
+))}
       </select>
     </div>
     
@@ -3032,11 +3021,9 @@ const handlePageChangePengajuan = (page) => {
         className="w-full px-4 py-2 border border-gray-300 rounded-lg"
       >
         <option value="">Pilih Pimpinan</option>
-        {getAvailableApprovers(selectedUserForCuti.user.id).map((user) => (
-          <option key={user.id} value={user.id}>
-            {user.name}
-          </option>
-        ))}
+        {pilihan.pimpinan.map((o) => (
+<option key={o.id} value={o.id}>{labelPilihan(o)}</option>
+))}
       </select>
     </div>
   </div>

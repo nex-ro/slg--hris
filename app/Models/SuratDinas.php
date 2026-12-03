@@ -18,6 +18,7 @@ class SuratDinas extends Model
         'nomor_surat',
         'jabatan',
         'pemberi_tugas',
+        'pemberi_tugas_id',
         'tanggal_berangkat',
         'tanggal_kembali',
         'keterangan_kembali',
@@ -31,6 +32,12 @@ class SuratDinas extends Model
         'nomor_rekening',
         'nama_bank',
         'status',
+        'status_atasan',
+        'catatan_atasan',
+        'disetujui_atasan_id',
+        'disetujui_atasan_nama',
+        'disetujui_atasan_jabatan',
+        'disetujui_atasan_pada',
         'catatan',
         'disetujui_oleh_id',
         'disetujui_oleh_nama',
@@ -41,13 +48,29 @@ class SuratDinas extends Model
     protected $casts = [
         'tanggal_berangkat' => 'date:Y-m-d',
         'tanggal_kembali' => 'date:Y-m-d',
+        'disetujui_atasan_pada' => 'datetime',
         'disetujui_pada' => 'datetime',
         'ajukan_advance' => 'boolean',
     ];
 
+    public function approvals()
+    {
+        return $this->hasMany(SuratDinasApproval::class);
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class, 'uid');
+    }
+
+    public function pemberiTugasUser()
+    {
+        return $this->belongsTo(User::class, 'pemberi_tugas_id');
+    }
+
+    public function atasanApprover()
+    {
+        return $this->belongsTo(User::class, 'disetujui_atasan_id');
     }
 
     public function approver()

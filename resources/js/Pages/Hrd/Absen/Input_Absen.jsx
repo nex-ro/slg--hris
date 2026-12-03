@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Upload, FileSpreadsheet, CheckCircle, ChevronDown, AlertCircle, X, Save, Loader, UserPlus, Trash2, Layout } from "lucide-react";
 import LayoutTemplate from "@/Layouts/LayoutTemplate";
 import { Head, router } from "@inertiajs/react";
+import { confirmToast } from '../../../utils/dialog';
 function Toast({ message, type, onClose }) {
   const bgColor = type === 'success' ? 'bg-green-500' : type === 'error' ? 'bg-red-500' : 'bg-yellow-500';
   const icon = type === 'success' ? <CheckCircle className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />;  
@@ -240,8 +241,8 @@ const [loadingOverlay, setLoadingOverlay] = useState(false);
     setError("");
   };
 
-  const handleDeleteRow = (date, index) => {
-    if (confirm("Apakah Anda yakin ingin menghapus data ini?")) {
+  const handleDeleteRow = async (date, index) => {
+    if (await confirmToast("Apakah Anda yakin ingin menghapus data ini?")) {
       const rowToDelete = groupedData[date][index];
       
       setGroupedData(prevGrouped => {

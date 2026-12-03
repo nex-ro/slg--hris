@@ -21,8 +21,9 @@ const [loadingOverlay, setLoadingOverlay] = useState(false);
     "Juli", "Agustus", "September", "Oktober", "November", "Desember"
   ];
 
+const FIRST_YEAR = 2025; // tahun pertama data absensi
 const currentYear = new Date().getFullYear();
-const years = Array.from({ length: 2 }, (_, i) => (currentYear - i).toString());
+const years = Array.from({ length: currentYear - FIRST_YEAR + 1 }, (_, i) => (currentYear - i).toString());
 
   // Function untuk download hari ini (khusus katering)
   const handleDownloadToday = (fileType) => {

@@ -2,6 +2,7 @@ import React, { useState,useEffect} from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
 import LayoutTemplates from '@/Layouts/LayoutTemplate';
 import { toast } from 'react-toastify';
+import { confirmToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
 
 export default function Index({flash, auth, holidays, allHolidays }) {
@@ -232,8 +233,8 @@ export default function Index({flash, auth, holidays, allHolidays }) {
         );  
     };
 
-    const handleDelete = (id) => {
-        if (confirm('Hapus hari libur ini?')) {
+    const handleDelete = async (id) => {
+        if (await confirmToast('Hapus hari libur ini?')) {
             setLoadingOverlay(true); 
 
             router.delete(`/holidays/${id}`, {
@@ -506,20 +507,20 @@ export default function Index({flash, auth, holidays, allHolidays }) {
                             </div>
                             <div>   
                                 <label className="block text-sm font-bold text-gray-700 mb-2">
-                                    Jenis Liburan
+                                    Potong Cuti?
                                 </label>
                                 <select
                                     value={data.jenis_liburan}
                                     onChange={(e) => setData('jenis_liburan', e.target.value)}
                                     className="w-full px-4 py-3 border-2 border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all"
                                 >
-                                    <option value="tanggal_merah">🔴 Tanggal Merah</option>
-                                    <option value="cuti_bersama">🟠 Cuti Bersama (Auto C1)</option>
+                                    <option value="tanggal_merah">🔴 Tidak potong cuti (Tanggal Merah)</option>
+                                    <option value="cuti_bersama">🟠 Ya, potong cuti (Cuti Bersama)</option>
                                 </select>
                                 <p className="text-xs text-gray-500 mt-1">
                                     {data.jenis_liburan === 'cuti_bersama' 
-                                        ? '* Akan otomatis membuat kehadiran C1 untuk semua karyawan aktif' 
-                                        : '* Karyawan bisa mengajukan cuti atau masuk kerja'}
+                                        ? '* Dipotong 1 hari dari cuti tahun ini; jika sudah habis, dari cuti tahun depan' 
+                                        : '* Saldo cuti karyawan tidak berkurang'}
                                 </p>
                                 {errors.jenis_liburan && <div className="text-red-500 text-sm mt-1.5 font-medium">{errors.jenis_liburan}</div>}
                             </div>
@@ -608,20 +609,20 @@ export default function Index({flash, auth, holidays, allHolidays }) {
 
                             <div>
                                 <label className="block text-sm font-bold text-gray-700 mb-2">
-                                    Jenis Liburan
+                                    Potong Cuti?
                                 </label>
                                 <select
                                     value={editJenisLiburan}
                                     onChange={(e) => setEditJenisLiburan(e.target.value)}
                                     className="w-full px-4 py-3 border-2 border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
                                 >
-                                    <option value="tanggal_merah">🔴 Tanggal Merah</option>
-                                    <option value="cuti_bersama">🟠 Cuti Bersama (Auto C1)</option>
+                                    <option value="tanggal_merah">🔴 Tidak potong cuti (Tanggal Merah)</option>
+                                    <option value="cuti_bersama">🟠 Ya, potong cuti (Cuti Bersama)</option>
                                 </select>
                                 <p className="text-xs text-gray-500 mt-1">
                                     {editJenisLiburan === 'cuti_bersama' 
-                                        ? '* Akan otomatis membuat kehadiran C1 untuk semua karyawan aktif' 
-                                        : '* Karyawan bisa mengajukan cuti atau masuk kerja'}
+                                        ? '* Dipotong 1 hari dari cuti tahun ini; jika sudah habis, dari cuti tahun depan' 
+                                        : '* Saldo cuti karyawan tidak berkurang'}
                                 </p>
                             </div>
                         </div>

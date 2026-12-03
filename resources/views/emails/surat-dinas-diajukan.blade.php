@@ -89,8 +89,8 @@
 
         <div class="content">
             <p class="intro">
-                Halo Tim HRD,<br>
-                Terdapat pengajuan Surat Perjalanan Dinas (SPD) baru yang telah masuk dan memerlukan tindak lanjut otorisasi:
+                Halo Bapak/Ibu,<br>
+                Pengajuan Surat Perjalanan Dinas (SPD) berikut sedang menunggu persetujuan dan tanda tangan Anda {{ $tahap ? "sebagai {$tahap}" : "" }}:
             </p>
 
             <table class="data-table">
@@ -147,6 +147,20 @@
                     </td>
                 </tr>
             </table>
+
+            <p style="font-size: 13px; margin-bottom: 6px;"><strong>Urutan persetujuan</strong></p>
+            <table class="data-table">
+                @foreach($riwayat as $i => $step)
+                    <tr>
+                        <th>{{ $i + 1 }}. {{ $step['label'] }}</th>
+                        <td>{{ $step['nama'] ?: 'Belum ada head' }} &mdash; {{ $step['status'] ?: ($step['label'] === $tahap ? 'Giliran Anda' : 'Menunggu giliran') }}</td>
+                    </tr>
+                @endforeach
+            </table>
+
+            <p style="text-align: center; margin: 20px 0;">
+                <a href="{{ route('dinas-luar.pengajuan') }}" style="background: #1b7a42; color: #ffffff; padding: 10px 24px; border-radius: 6px; text-decoration: none; font-weight: bold;">Buka dan Tanda Tangani</a>
+            </p>
 
             <p style="font-size: 13px; line-height: 1.5; color: #555;">
                 Silakan akses menu <strong>Dinas Luar &gt; Pengajuan</strong> di sistem HRIS untuk memverifikasi atau mengunduh cetakan berkas PDF.

@@ -73,6 +73,7 @@ class AbsensiPerDivisiSheet implements FromArray, WithTitle, WithStyles, WithCol
         ];
 
         $jumlahHari = Carbon::create($this->tahun, $this->bulan, 1)->daysInMonth;
+        $ttd = app(\App\Services\AbsensiSignature::class)->signers();
 
         // Loop untuk setiap karyawan
         foreach ($this->karyawanData as $karyawan) {
@@ -152,12 +153,12 @@ class AbsensiPerDivisiSheet implements FromArray, WithTitle, WithStyles, WithCol
             // Summary Section
             $statusCount = $this->hitungStatus($dataKehadiran);
             $data[] = ['Ket.', '', '', '', '', '', '', '', ''];
-            $data[] = ['', '- On Time * :', '', (string)$statusCount['on_time'], 'Hari', '', 'Dibuat Oleh,', '', 'Diperiksa Oleh,'];
+            $data[] = ['', '- On Time * :', '', (string)$statusCount['on_time'], 'Hari', '', $ttd['pengaju']['judul'], '', $ttd['head']['judul']];
             $data[] = ['', '- Terlambat * :', '', (string)$statusCount['terlambat'], 'Hari', '', '', '', ''];
             $data[] = ['', '- Sakit * :', '', (string)$statusCount['sakit'], 'Hari', '', '', '', ''];
             $data[] = ['', '- P1 (Ijin Full Day) * :', '', (string)$statusCount['p1'], 'Hari', '', '', '', ''];
-            $data[] = ['', '- P2 (Ijin Setengah Hari) * :', '', (string)$statusCount['p2'], 'Hari', '', 'Jack Sen', '', 'Jupiter'];
-            $data[] = ['', '- P3 (Ijin Keluar Kantor) * :', '', (string)$statusCount['p3'], 'Hari', '', 'Staff HRD', '', 'Head of HRD'];
+            $data[] = ['', '- P2 (Ijin Setengah Hari) * :', '', (string)$statusCount['p2'], 'Hari', '', $ttd['pengaju']['nama'], '', $ttd['head']['nama']];
+            $data[] = ['', '- P3 (Ijin Keluar Kantor) * :', '', (string)$statusCount['p3'], 'Hari', '', $ttd['pengaju']['jabatan'], '', $ttd['head']['jabatan']];
             $data[] = ['', '- C1 (Cuti Full Day) * :', '', (string)$statusCount['c1'], 'Hari', '', '', '', ''];
             $data[] = ['', '- C2 (Cuti Setengah Hari) * :', '', (string)$statusCount['c2'], 'Hari', '', '', '', ''];
             $data[] = ['', '- Mangkir * :', '', (string)$statusCount['mangkir'], 'Hari', '', '', '', ''];
@@ -430,10 +431,14 @@ class AbsensiPerDivisiSheet implements FromArray, WithTitle, WithStyles, WithCol
             ]);
 
             // Tulis nama dan jabatan
-            $sheet->setCellValue("G{$nameRowSignature}", "Jack Sen");
-            $sheet->setCellValue("I{$nameRowSignature}", "Jupiter");
-            $sheet->setCellValue("G{$positionRowSignature}", "Staff HRD");
-            $sheet->setCellValue("I{$positionRowSignature}", "Head of HRD");
+            $signature = app(\App\Services\AbsensiSignature::class);
+            $ttd = $signature->signers();
+            $sheet->setCellValue("G{$nameRowSignature}", $ttd['pengaju']['nama']);
+            $sheet->setCellValue("I{$nameRowSignature}", $ttd['head']['nama']);
+            $sheet->setCellValue("G{$positionRowSignature}", $ttd['pengaju']['jabatan']);
+            $sheet->setCellValue("I{$positionRowSignature}", $ttd['head']['jabatan']);
+            $signature->draw($sheet, $ttd['pengaju']['path'], "G{$signatureStartRow}", 50);
+            $signature->draw($sheet, $ttd['head']['path'], "I{$signatureStartRow}", 50);
 
             $currentRow += 2;
 

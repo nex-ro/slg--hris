@@ -155,6 +155,8 @@
         Dicetak pada: {{ date('d/m/Y H:i:s') }}
     </div>
     
+    @include('pdf.partials.ttd-absensi')
+
     <div class="footer-info">
         <p>Keterangan: Merah = Terlambat | Kuning = Status Lainnya</p>
         <p>Dokumen ini dicetak secara otomatis oleh sistem</p>

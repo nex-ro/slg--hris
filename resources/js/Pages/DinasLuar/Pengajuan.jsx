@@ -1,19 +1,20 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Head, usePage, router, Link } from '@inertiajs/react';
 import LayoutTemplate from '@/Layouts/LayoutTemplate';
 import {
   Plus, CheckCircle, XCircle, Search,
   FileText, Eye, X, Building2, CreditCard, Printer, Trash2,
   ArrowUpDown, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
-  UserCheck, AlertTriangle
+  UserCheck, AlertTriangle, Settings
 } from 'lucide-react';
 import { toast, ToastContainer } from 'react-toastify';
+import { confirmToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
 
-export default function Pengajuan({ pengajuanList = [] }) {
+export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisiOptions = [] }) {
   const { auth = {} } = usePage().props;
   const currentUser = auth.user || {};
-  const isHrdOrAdmin = currentUser.role === 'hrd' || currentUser.role === 'admin';
+  const isHrdOrAdmin = (auth.roles || []).some((r) => r === 'hrd' || r === 'admin');
 
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
@@ -30,6 +31,58 @@ export default function Pengajuan({ pengajuanList = [] }) {
   const [statusModal, setStatusModal] = useState(null);
   const [statusForm, setStatusForm] = useState({ status: 'Disetujui', nomor_surat: '', catatan: '' });
   const [statusError, setStatusError] = useState('');
+  const [atasanModal, setAtasanModal] = useState(null);
+  const [atasanForm, setAtasanForm] = useState({ action: 'Disetujui', catatan_atasan: '' });
+  const [atasanError, setAtasanError] = useState('');
+  const [settingModal, setSettingModal] = useState(false);
+  const [settingForm, setSettingForm] = useState({
+    hrd_nama: ttdSettings.hrd_nama || 'Jupiter',
+    hrd_jabatan: ttdSettings.hrd_jabatan || 'Head Of IAD & HRD',
+    finance_jabatan: ttdSettings.finance_jabatan || 'Head Of Finance, Accounting & Tax',
+    divisi_hrd: ttdSettings.divisi_hrd || '',
+    divisi_finance: ttdSettings.divisi_finance || '',
+    divisi_direksi: ttdSettings.divisi_direksi || '',
+  });
+  const [settingSaving, setSettingSaving] = useState(false);
+
+  const handleSaveSettings = (e) => {
+    e.preventDefault();
+    setSettingSaving(true);
+    router.post(route('dinas-luar.settings.update'), settingForm, {
+      preserveScroll: true,
+      onSuccess: () => {
+        toast.success('Pengaturan penandatangan PDF & Sheets berhasil disimpan.');
+        setSettingModal(false);
+      },
+      onError: () => {
+        toast.error('Gagal menyimpan pengaturan penandatangan.');
+      },
+      onFinish: () => setSettingSaving(false),
+    });
+  };
+
+  // Hak ACC dihitung di server sesuai tahap yang sedang terbuka
+  const canApproveAtasan = (item) => Boolean(item?.my_slots?.length);
+
+  const renderSteps = (item) => (
+    <div className="flex flex-col items-start gap-1">
+      {(item.approval_steps || []).filter((s) => s.required || s.status).map((s, i, list) => (
+        <span
+          key={s.slot}
+          title={s.nama || 'Belum ada head'}
+          className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${
+            s.status === 'Disetujui'
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              : s.status === 'Ditolak'
+              ? 'bg-rose-50 text-rose-700 border-rose-200'
+              : 'bg-gray-50 text-gray-500 border-gray-200'
+          }`}
+        >
+          {i + 1}. {s.label}: {s.status || (!s.nama ? 'Belum ada head' : list.findIndex((x) => !x.status) === i && item.status !== 'Ditolak' ? 'Giliran' : 'Antre')}
+        </span>
+      ))}
+    </div>
+  );
 
   const formatDate = (dateStr) => {
     if (!dateStr) return '-';
@@ -55,27 +108,13 @@ export default function Pengajuan({ pengajuanList = [] }) {
     e.preventDefault();
     if (!statusModal) return;
 
-    if (statusForm.status === 'Ditolak' && !statusForm.catatan.trim()) {
-      setStatusError('Catatan alasan penolakan wajib diisi jika status Ditolak.');
-      return;
-    }
     setStatusError('');
 
     router.put(route('dinas-luar.update-status', statusModal.id), statusForm, {
       onSuccess: () => {
-        toast.success(`Pengajuan SPD berhasil ${statusForm.status === 'Disetujui' ? 'disetujui' : statusForm.status === 'Ditolak' ? 'ditolak' : 'diperbarui'}!`);
+        toast.success('Data surat dinas diperbarui.');
         setStatusModal(null);
-        if (detailModal && detailModal.id === statusModal.id) {
-          setDetailModal(prev => ({
-            ...prev,
-            status: statusForm.status,
-            catatan: statusForm.catatan,
-            nomor_surat: statusForm.nomor_surat || prev.nomor_surat,
-            disetujui_oleh_nama: currentUser.name || prev.disetujui_oleh_nama,
-            disetujui_oleh_jabatan: currentUser.jabatan || 'Head Of IAD & HRD',
-            disetujui_pada: new Date().toISOString()
-          }));
-        }
+        setDetailModal(null);
       },
       onError: (err) => {
         const msg = err?.catatan || err?.error || 'Gagal memperbarui status!';
@@ -85,8 +124,55 @@ export default function Pengajuan({ pengajuanList = [] }) {
     });
   };
 
-  const handleDelete = (id) => {
-    if (confirm('Apakah Anda yakin ingin menghapus pengajuan surat dinas ini?')) {
+  const handleApproveAtasanSubmit = (e) => {
+    if (e) e.preventDefault();
+    if (!atasanModal) return;
+
+    if (atasanForm.action === 'Ditolak' && !atasanForm.catatan_atasan.trim()) {
+      setAtasanError('Catatan alasan penolakan wajib diisi jika ditolak.');
+      return;
+    }
+    setAtasanError('');
+
+    router.post(route('dinas-luar.approve-atasan', atasanModal.id), atasanForm, {
+      onSuccess: () => {
+        toast.success(`Keputusan berhasil dicatat (${atasanForm.action}).`);
+        setDetailModal(null);
+        setAtasanModal(null);
+      },
+      onError: (err) => {
+        const msg = err?.catatan_atasan || err?.error || 'Gagal menyimpan persetujuan atasan!';
+        setAtasanError(msg);
+        toast.error(msg);
+      }
+    });
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (atasanModal) { e.preventDefault(); setAtasanModal(null); }
+        else if (statusModal) { e.preventDefault(); setStatusModal(null); }
+        else if (detailModal) { e.preventDefault(); setDetailModal(null); }
+      } else if (e.key === 'Enter') {
+        if (e.shiftKey && e.target.tagName === 'TEXTAREA') return;
+        if (atasanModal) {
+          e.preventDefault();
+          handleApproveAtasanSubmit();
+        } else if (statusModal && e.target.tagName !== 'INPUT') {
+          e.preventDefault();
+          handleUpdateStatusSubmit({ preventDefault: () => {} });
+        }
+      }
+    };
+    if (detailModal || statusModal || atasanModal) {
+      window.addEventListener('keydown', onKeyDown);
+    }
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detailModal, statusModal, atasanModal, atasanForm, statusForm]);
+
+  const handleDelete = async (id) => {
+    if (await confirmToast('Apakah Anda yakin ingin menghapus pengajuan surat dinas ini?')) {
       router.delete(route('dinas-luar.destroy', id), {
         onSuccess: () => {
           toast.success('Pengajuan berhasil dihapus!');
@@ -272,12 +358,33 @@ export default function Pengajuan({ pengajuanList = [] }) {
             </div>
           </div>
 
-          <Link
-            href={route('dinas-luar.create')}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-md transition-all whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" /> Buat Pengajuan SPD
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {isHrdOrAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingForm({
+                    hrd_nama: ttdSettings.hrd_nama || 'Jupiter',
+                    hrd_jabatan: ttdSettings.hrd_jabatan || 'Head Of IAD & HRD',
+                    finance_jabatan: ttdSettings.finance_jabatan || 'Head Of Finance, Accounting & Tax',
+                    divisi_hrd: ttdSettings.divisi_hrd || '',
+                    divisi_finance: ttdSettings.divisi_finance || '',
+                    divisi_direksi: ttdSettings.divisi_direksi || '',
+                  });
+                  setSettingModal(true);
+                }}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs sm:text-sm rounded-xl transition-all whitespace-nowrap"
+              >
+                <Settings className="w-4 h-4" /> Setting TTD
+              </button>
+            )}
+            <Link
+              href={route('dinas-luar.create')}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-md transition-all whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" /> Buat Pengajuan SPD
+            </Link>
+          </div>
         </div>
 
         {/* Tabel Riwayat Pengajuan */}
@@ -292,7 +399,136 @@ export default function Pengajuan({ pengajuanList = [] }) {
             </span>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Card List (no horizontal scroll) */}
+          <div className="block md:hidden divide-y divide-gray-100">
+            {paginatedList.length === 0 ? (
+              <div className="py-12 px-4 text-center text-gray-400">
+                <FileText className="w-10 h-10 mx-auto mb-2 text-gray-300" />
+                <p className="font-medium text-gray-500 text-sm">Belum ada pengajuan surat dinas.</p>
+                <p className="text-xs text-gray-400 mt-0.5">Klik tombol "Ajukan Dinas Baru" di atas untuk membuat pengajuan.</p>
+              </div>
+            ) : (
+              paginatedList.map((item) => (
+                <div key={item.id} className="p-4 space-y-3 hover:bg-blue-50/20 transition-colors">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-gray-900 text-sm truncate">{item.nama_lengkap}</div>
+                      <div className="text-xs text-gray-500">{item.jabatan || '-'}</div>
+                      <div className="mt-1">
+                        {item.nomor_surat ? (
+                          <span className="font-mono text-[11px] bg-gray-100 text-gray-800 px-2 py-0.5 rounded border border-gray-200 font-semibold">
+                            {item.nomor_surat}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-gray-400 italic">Menunggu HRD</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      {getStatusBadge(item.status)}
+                      {renderSteps(item)}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/80 rounded-lg p-2.5 border border-gray-100">
+                    <div>
+                      <span className="text-gray-400 block text-[10px] uppercase tracking-wide">Tujuan</span>
+                      <span className="font-medium text-gray-900 break-words">{item.tujuan}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-400 block text-[10px] uppercase tracking-wide">Tanggal</span>
+                      <span className="font-medium text-gray-800">{formatDate(item.tanggal_berangkat)}</span>
+                      <span className="text-gray-500 block text-[11px]">
+                        s/d {item.tanggal_kembali ? formatDate(item.tanggal_kembali) : (item.keterangan_kembali || 'Selesai')}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-gray-400 block text-[10px] uppercase tracking-wide">Transportasi</span>
+                      <span className="text-gray-700">{item.transportasi}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-400 block text-[10px] uppercase tracking-wide">Cash Advance</span>
+                      {item.ajukan_advance ? (
+                        <span className="font-semibold text-emerald-700">Rp {item.panjar_nominal}</span>
+                      ) : (
+                        <span className="text-gray-400">-</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                    <button
+                      onClick={() => setDetailModal(item)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Detail
+                    </button>
+
+                    {(isHrdOrAdmin || canApproveAtasan(item) || ['Disetujui', 'Diproses'].includes(item.status)) ? (
+                      <a
+                        href={route('dinas-luar.pdf', item.id)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> PDF
+                      </a>
+                    ) : (
+                      <button
+                        disabled
+                        title="PDF baru dapat dicetak setelah mulai disetujui"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-gray-300 bg-gray-50 cursor-not-allowed rounded-lg"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> PDF
+                      </button>
+                    )}
+
+                    {canApproveAtasan(item) && (
+                      <button
+                        onClick={() => {
+                          setAtasanModal(item);
+                          setAtasanForm({ action: 'Disetujui', catatan_atasan: '' });
+                          setAtasanError('');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-colors"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" /> ACC
+                      </button>
+                    )}
+
+                    {isHrdOrAdmin && (
+                      <button
+                        onClick={() => {
+                          setStatusModal(item);
+                          setStatusForm({
+                            status: item.status === 'Diajukan' ? 'Disetujui' : item.status,
+                            nomor_surat: item.nomor_surat || '',
+                            catatan: item.catatan || ''
+                          });
+                          setStatusError('');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-colors"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" /> No. Surat
+                      </button>
+                    )}
+
+                    {(isHrdOrAdmin || item.uid === currentUser.id) && (
+                      <button
+                        onClick={() => handleDelete(item.id)}
+                        title="Hapus Pengajuan"
+                        className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm border-collapse">
               <thead>
                 <tr className="bg-gray-50/80 text-gray-600 border-b border-gray-200 uppercase text-[11px] tracking-wider font-semibold select-none">
@@ -410,7 +646,10 @@ export default function Pengajuan({ pengajuanList = [] }) {
                         )}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        {getStatusBadge(item.status)}
+                        <div className="flex flex-col gap-1 items-start">
+                          {getStatusBadge(item.status)}
+                          {renderSteps(item)}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5">
@@ -423,7 +662,7 @@ export default function Pengajuan({ pengajuanList = [] }) {
                           </button>
 
                           {/* Cetak PDF hanya jika disetujui / diproses, atau user HRD/Admin */}
-                          {(isHrdOrAdmin || ['Disetujui', 'Diproses'].includes(item.status)) ? (
+                          {(isHrdOrAdmin || canApproveAtasan(item) || ['Disetujui', 'Diproses'].includes(item.status)) ? (
                             <a
                               href={route('dinas-luar.pdf', item.id)}
                               target="_blank"
@@ -436,10 +675,25 @@ export default function Pengajuan({ pengajuanList = [] }) {
                           ) : (
                             <button
                               disabled
-                              title="PDF baru dapat dicetak setelah disetujui HRD"
+                              title="PDF baru dapat dicetak setelah mulai disetujui"
                               className="p-1.5 text-gray-300 cursor-not-allowed rounded-lg"
                             >
                               <Printer className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {canApproveAtasan(item) && (
+                            <button
+                              onClick={() => {
+                                setAtasanModal(item);
+                                setAtasanForm({ action: 'Disetujui', catatan_atasan: '' });
+                                setAtasanError('');
+                              }}
+                              title="Beri persetujuan"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-colors"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>ACC</span>
                             </button>
                           )}
 
@@ -454,11 +708,11 @@ export default function Pengajuan({ pengajuanList = [] }) {
                                 });
                                 setStatusError('');
                               }}
-                              title="Pemeriksaan & Persetujuan HRD"
+                              title="Atur nomor surat & catatan"
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 hover:text-indigo-800 transition-colors"
                             >
                               <UserCheck className="w-3.5 h-3.5" />
-                              <span>Approval</span>
+                              <span>No. Surat</span>
                             </button>
                           )}
 
@@ -660,21 +914,16 @@ export default function Pengajuan({ pengajuanList = [] }) {
                 </div>
               </div>
 
-              {detailModal.disetujui_oleh_nama && (
-                <div className="p-3 bg-blue-50/70 rounded-xl text-xs text-blue-900 border border-blue-200 flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] text-blue-600 font-semibold block uppercase">Diperiksa / Disetujui Oleh:</span>
-                    <span className="font-bold text-gray-900">{detailModal.disetujui_oleh_nama}</span>
-                    <span className="text-[11px] text-gray-600 block">{detailModal.disetujui_oleh_jabatan || 'Head Of IAD & HRD'}</span>
+              <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 text-xs space-y-1.5">
+                <span className="text-[10px] font-semibold block uppercase text-gray-500">Persetujuan</span>
+                {renderSteps(detailModal)}
+                {(detailModal.approval_steps || []).filter((s) => s.status).map((s) => (
+                  <div key={s.slot} className="text-gray-700">
+                    <strong>{s.nama}</strong> ({s.label}) {s.tanggal ? `· ${formatDate(String(s.tanggal))}` : ''}
+                    {s.catatan ? <span className="italic"> — {s.catatan}</span> : null}
                   </div>
-                  {detailModal.disetujui_pada && (
-                    <div className="text-right">
-                      <span className="text-[10px] text-blue-600 font-semibold block uppercase">Tanggal Approval:</span>
-                      <span className="font-medium text-gray-700">{formatDate(detailModal.disetujui_pada)}</span>
-                    </div>
-                  )}
-                </div>
-              )}
+                ))}
+              </div>
 
               {detailModal.catatan && (
                 <div className="p-3 bg-amber-50 rounded-xl text-xs text-amber-900 border border-amber-200">
@@ -685,7 +934,7 @@ export default function Pengajuan({ pengajuanList = [] }) {
             </div>
 
             <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
-              {(isHrdOrAdmin || ['Disetujui', 'Diproses'].includes(detailModal.status)) ? (
+              {(isHrdOrAdmin || canApproveAtasan(detailModal) || ['Disetujui', 'Diproses'].includes(detailModal.status)) ? (
                 <a
                   href={route('dinas-luar.pdf', detailModal.id)}
                   target="_blank"
@@ -696,7 +945,7 @@ export default function Pengajuan({ pengajuanList = [] }) {
                 </a>
               ) : (
                 <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl font-medium">
-                  PDF baru dapat dicetak setelah disetujui / diproses HRD
+                  PDF baru dapat dicetak setelah mulai disetujui
                 </span>
               )}
               <button
@@ -717,8 +966,8 @@ export default function Pengajuan({ pengajuanList = [] }) {
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="p-5 bg-gradient-to-r from-blue-900 via-indigo-900 to-indigo-950 text-white flex items-center justify-between">
               <div>
-                <span className="text-[10px] uppercase font-semibold text-blue-200 tracking-wider">Verifikasi & Approval HRD</span>
-                <h3 className="font-bold text-base mt-0.5">Persetujuan Surat Perjalanan Dinas</h3>
+                <span className="text-[10px] uppercase font-semibold text-blue-200 tracking-wider">Administrasi HRD</span>
+                <h3 className="font-bold text-base mt-0.5">Nomor Surat &amp; Catatan</h3>
                 <p className="text-xs text-blue-200/80 mt-0.5">{statusModal.nama_lengkap} — {statusModal.nomor_surat}</p>
               </div>
               <button
@@ -738,51 +987,6 @@ export default function Pengajuan({ pengajuanList = [] }) {
                 </div>
               )}
 
-              {/* Pilihan Keputusan Approval */}
-              <div>
-                <label className="block font-semibold text-gray-700 mb-2">Keputusan HRD / Approval</label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setStatusForm(prev => ({ ...prev, status: 'Disetujui' }))}
-                    className={`p-3 rounded-xl border flex flex-col items-center justify-center gap-1.5 font-semibold text-xs transition-all ${
-                      statusForm.status === 'Disetujui'
-                        ? 'bg-emerald-50 border-emerald-500 text-emerald-700 ring-2 ring-emerald-500/20'
-                        : 'border-gray-200 hover:bg-gray-50 text-gray-600'
-                    }`}
-                  >
-                    <CheckCircle className={`w-5 h-5 ${statusForm.status === 'Disetujui' ? 'text-emerald-600' : 'text-gray-400'}`} />
-                    <span>Setujui</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStatusForm(prev => ({ ...prev, status: 'Diproses' }))}
-                    className={`p-3 rounded-xl border flex flex-col items-center justify-center gap-1.5 font-semibold text-xs transition-all ${
-                      statusForm.status === 'Diproses'
-                        ? 'bg-blue-50 border-blue-500 text-blue-700 ring-2 ring-blue-500/20'
-                        : 'border-gray-200 hover:bg-gray-50 text-gray-600'
-                    }`}
-                  >
-                    <FileText className={`w-5 h-5 ${statusForm.status === 'Diproses' ? 'text-blue-600' : 'text-gray-400'}`} />
-                    <span>Diproses</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStatusForm(prev => ({ ...prev, status: 'Ditolak' }))}
-                    className={`p-3 rounded-xl border flex flex-col items-center justify-center gap-1.5 font-semibold text-xs transition-all ${
-                      statusForm.status === 'Ditolak'
-                        ? 'bg-rose-50 border-rose-500 text-rose-700 ring-2 ring-rose-500/20'
-                        : 'border-gray-200 hover:bg-gray-50 text-gray-600'
-                    }`}
-                  >
-                    <XCircle className={`w-5 h-5 ${statusForm.status === 'Ditolak' ? 'text-rose-600' : 'text-gray-400'}`} />
-                    <span>Tolak</span>
-                  </button>
-                </div>
-              </div>
-
               {/* Koreksi Nomor Surat Resmi */}
               <div>
                 <label className="block font-semibold text-gray-700 mb-1">
@@ -801,24 +1005,15 @@ export default function Pengajuan({ pengajuanList = [] }) {
               {/* Catatan / Alasan */}
               <div>
                 <label className="block font-semibold text-gray-700 mb-1">
-                  Catatan HRD {statusForm.status === 'Ditolak' ? <span className="text-rose-600">* (Wajib diisi jika ditolak)</span> : <span className="text-gray-400 font-normal">(Opsional)</span>}
+                  Catatan HRD <span className="text-gray-400 font-normal">(Opsional)</span>
                 </label>
                 <textarea
                   rows="3"
                   value={statusForm.catatan}
                   onChange={(e) => setStatusForm(prev => ({ ...prev, catatan: e.target.value }))}
-                  placeholder={statusForm.status === 'Ditolak' ? 'Tuliskan alasan penolakan agar pemohon mengetahuinya...' : 'Catatan persetujuan atau arahan khusus untuk penugasan ini...'}
+                  placeholder="Catatan untuk penugasan ini..."
                   className="w-full border border-gray-300 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
                 ></textarea>
-              </div>
-
-              {/* Info Approval By */}
-              <div className="p-3 bg-gray-50 rounded-xl border border-gray-200/80 flex items-center justify-between text-xs text-gray-600">
-                <span className="flex items-center gap-1.5 font-medium">
-                  <UserCheck className="w-4 h-4 text-indigo-600" />
-                  Pemeriksa: <strong>{currentUser.name || 'HRD Admin'}</strong>
-                </span>
-                <span className="text-[11px] text-gray-500">Jabatan: {currentUser.jabatan || 'Head Of IAD & HRD'}</span>
               </div>
 
               <div className="pt-3 border-t border-gray-200 flex items-center justify-end gap-2.5">
@@ -831,15 +1026,208 @@ export default function Pengajuan({ pengajuanList = [] }) {
                 </button>
                 <button
                   type="submit"
+                  className="px-5 py-2 text-xs font-semibold text-white rounded-xl shadow-md bg-indigo-600 hover:bg-indigo-700"
+                >
+                  Simpan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL APPROVAL ATASAN / HEAD DIVISI */}
+      {atasanModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-5 bg-gradient-to-r from-amber-600 to-orange-600 text-white flex items-center justify-between">
+              <div>
+                <span className="text-[10px] uppercase font-semibold text-amber-100 tracking-wider">Persetujuan Head</span>
+                <h3 className="font-bold text-base mt-0.5">Approval Surat Perjalanan Dinas</h3>
+                <p className="text-xs text-amber-100/90 mt-0.5">{atasanModal.nama_lengkap} — {atasanModal.tujuan}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAtasanModal(null)}
+                className="text-white/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleApproveAtasanSubmit} className="p-6 space-y-4 text-xs sm:text-sm">
+              {atasanError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-red-700 text-xs">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                  <span>{atasanError}</span>
+                </div>
+              )}
+
+              <div className="p-3.5 bg-gray-50 rounded-xl border border-gray-200/80 space-y-1 text-xs text-gray-700">
+                <div><strong>Tanggal:</strong> {formatDate(atasanModal.tanggal_berangkat)} s/d {atasanModal.tanggal_kembali ? formatDate(atasanModal.tanggal_kembali) : (atasanModal.keterangan_kembali || 'Selesai')}</div>
+                <div><strong>Keperluan:</strong> {atasanModal.keperluan}</div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-gray-700 mb-2">Keputusan Anda</label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAtasanForm(prev => ({ ...prev, action: 'Disetujui' }))}
+                    className={`p-3 rounded-xl border flex items-center justify-center gap-2 font-semibold text-xs transition-all ${
+                      atasanForm.action === 'Disetujui'
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-700 ring-2 ring-emerald-500/20'
+                        : 'border-gray-200 hover:bg-gray-50 text-gray-600'
+                    }`}
+                  >
+                    <CheckCircle className={`w-5 h-5 ${atasanForm.action === 'Disetujui' ? 'text-emerald-600' : 'text-gray-400'}`} />
+                    <span>Setujui</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAtasanForm(prev => ({ ...prev, action: 'Ditolak' }))}
+                    className={`p-3 rounded-xl border flex items-center justify-center gap-2 font-semibold text-xs transition-all ${
+                      atasanForm.action === 'Ditolak'
+                        ? 'bg-rose-50 border-rose-500 text-rose-700 ring-2 ring-rose-500/20'
+                        : 'border-gray-200 hover:bg-gray-50 text-gray-600'
+                    }`}
+                  >
+                    <XCircle className={`w-5 h-5 ${atasanForm.action === 'Ditolak' ? 'text-rose-600' : 'text-gray-400'}`} />
+                    <span>Tolak</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">
+                  Catatan {atasanForm.action === 'Ditolak' ? <span className="text-rose-600">* (Wajib diisi jika ditolak)</span> : <span className="text-gray-400 font-normal">(Opsional)</span>}
+                </label>
+                <textarea
+                  rows="3"
+                  value={atasanForm.catatan_atasan}
+                  onChange={(e) => setAtasanForm(prev => ({ ...prev, catatan_atasan: e.target.value }))}
+                  placeholder={atasanForm.action === 'Ditolak' ? 'Tuliskan alasan penolakan...' : 'Tambahkan catatan atau arahan penugasan...'}
+                  className="w-full border border-gray-300 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
+                ></textarea>
+              </div>
+
+              <div className="p-3 bg-gray-50 rounded-xl border border-gray-200/80 flex items-center justify-between text-xs text-gray-600">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <UserCheck className="w-4 h-4 text-amber-600" />
+                  Penandatangan: <strong>{currentUser.name}</strong>
+                </span>
+                <span className="text-[11px] text-gray-500">TTD akun Anda akan otomatis tercantum di PDF</span>
+              </div>
+
+              <div className="pt-3 border-t border-gray-200 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setAtasanModal(null)}
+                  className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
+                >
+                  Batal (Esc)
+                </button>
+                <button
+                  type="submit"
                   className={`px-5 py-2 text-xs font-semibold text-white rounded-xl shadow-md transition-all ${
-                    statusForm.status === 'Ditolak'
+                    atasanForm.action === 'Ditolak'
                       ? 'bg-rose-600 hover:bg-rose-700'
-                      : statusForm.status === 'Disetujui'
-                      ? 'bg-emerald-600 hover:bg-emerald-700'
-                      : 'bg-indigo-600 hover:bg-indigo-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
                   }`}
                 >
-                  Konfirmasi {statusForm.status}
+                  Konfirmasi {atasanForm.action} (Enter)
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Setting TTD PDF & Sheets */}
+      {settingModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+              <div className="flex items-center gap-2">
+                <Settings className="w-5 h-5 text-blue-600" />
+                <h3 className="font-bold text-gray-900">Setting Nama TTD (PDF & Sheets)</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingModal(false)}
+                className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveSettings} className="p-5 space-y-4 text-xs sm:text-sm">
+              {[['divisi_hrd', 'Divisi HRD'], ['divisi_finance', 'Divisi Finance'], ['divisi_direksi', 'Divisi Direksi']].map(([key, label]) => (
+                <div key={key}>
+                  <label className="block font-semibold text-gray-700 mb-1">{label} (head-nya yang meng-ACC)</label>
+                  <select
+                    value={settingForm[key]}
+                    onChange={(e) => setSettingForm({ ...settingForm, [key]: e.target.value })}
+                    className="w-full border border-gray-300 rounded-xl px-3.5 py-2 text-xs"
+                  >
+                    <option value="">-- Otomatis dari nama divisi --</option>
+                    {divisiOptions.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                </div>
+              ))}
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">
+                  Nama Penandatangan HRD (Default PDF & Sheets)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={settingForm.hrd_nama}
+                  onChange={(e) => setSettingForm({ ...settingForm, hrd_nama: e.target.value })}
+                  placeholder="Contoh: Jupiter"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">
+                  Jabatan Penandatangan HRD
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={settingForm.hrd_jabatan}
+                  onChange={(e) => setSettingForm({ ...settingForm, hrd_jabatan: e.target.value })}
+                  placeholder="Contoh: Head Of IAD & HRD"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">
+                  Jabatan Finance (PDF SPD)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={settingForm.finance_jabatan}
+                  onChange={(e) => setSettingForm({ ...settingForm, finance_jabatan: e.target.value })}
+                  placeholder="Contoh: Head Of Finance, Accounting & Tax"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setSettingModal(false)}
+                  className="px-4 py-2 rounded-xl text-gray-600 hover:bg-gray-100 font-medium"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={settingSaving}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {settingSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
                 </button>
               </div>
             </form>
