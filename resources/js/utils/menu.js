@@ -2,8 +2,6 @@
  * Susun menu sidebar untuk user dengan banyak role.
  * Menu role utama tampil apa adanya, menu role lain dikelompokkan di bawahnya.
  */
-const HEAD_ROLES = ['head', 'atasan', 'eksekutif', 'it', 'admin'];
-const STAFF_ROLES = ['pegawai', 'karyawan', 'employee', 'site'];
 
 const slug = (divisi) => encodeURIComponent(divisi.toLowerCase().replace(/\s+/g, '-'));
 
@@ -30,25 +28,37 @@ export function dashboardDivisions(auth) {
   return heads;
 }
 
-export function buildMenu(auth, { hrdMenu, headMenu, pegawaiMenu }, icons) {
+export function buildMenu(auth, { hrdMenu, pegawaiMenu }, icons) {
   const primary = (auth?.user?.role || '').toLowerCase();
   const roles = auth?.roles?.length ? auth.roles : [primary];
   const has = (list) => roles.some((r) => list.includes(r)) || list.includes(primary);
 
   const groups = [];
   if (has(['admin', 'hrd'])) groups.push({ label: 'Menu HRD', items: hrdMenu });
-  // Tidak ada menu khusus head: head memakai menu pegawai, ditambah tautan persetujuan cuti.
-  // User yang sudah punya Menu HRD tidak diberi menu pribadi; hanya tautan persetujuan bila ia head.
-  const isHead = has(HEAD_ROLES) || (auth?.head_divisions || []).length > 0;
-  const approval = isHead
-    ? headMenu.flatMap((i) => i.subItems || [i]).filter((i) => i.href === '/head/cuti').map((i) => ({ ...i, label: 'Persetujuan Cuti' }))
-    : [];
-  if (groups.length) {
-    groups[0] = { ...groups[0], items: [...groups[0].items, ...approval] };
-  } else if (has(STAFF_ROLES) || isHead) {
-    groups.push({ label: 'Menu Pegawai', items: [...pegawaiMenu, ...approval] });
+  // Tidak ada menu khusus head. Head, SPV, Manager, dan penyetuju lain memakai menu pegawai,
+  // dengan "Izin Cuti" mengarah ke halaman yang bisa mengajukan sekaligus menyetujui.
+  // Admin menyetujui cuti lewat Kelola Cuti.
+  const approver = Boolean(auth?.bisa_menyetujui_cuti) && !has(['admin']);
+  let ownMenu = approver
+    ? pegawaiMenu.map((i) => (i.href === '/pegawai/cuti' ? { ...i, href: '/head/cuti' } : i))
+    : pegawaiMenu;
+  // Head melihat absensi divisinya. User dengan Menu HRD sudah punya absensi seluruh divisi.
+  const leads = (auth?.head_divisions || []).length > 0 || has(['head', 'atasan', 'eksekutif', 'it']);
+  const divisions = leads && !has(['admin', 'hrd']) ? dashboardDivisions(auth) : [];
+  if (divisions.length) {
+    const absenSaya = ownMenu.findIndex((i) => i.href.startsWith('/pegawai/absensi'));
+    const item = divisionItem(
+      { icon: ownMenu[absenSaya]?.icon, label: 'Absensi Divisi' }, '/absensi/list', divisions, '/absensi/list',
+    );
+    ownMenu = [...ownMenu.slice(0, absenSaya + 1), item, ...ownMenu.slice(absenSaya + 1)];
   }
-  if (!groups.length) groups.push({ label: 'Menu HRD', items: hrdMenu });
+  if (!groups.length) {
+    // Termasuk role selain admin/HRD (spv, manager, dan role buatan sendiri)
+    groups.push({ label: 'Menu Pegawai', items: ownMenu });
+  } else if (!has(['admin'])) {
+    // HRD juga pegawai: absen, sakit, izin, dan cuti miliknya sendiri
+    groups.push({ label: 'Menu Saya', items: ownMenu.filter((i) => i.href !== '/dashboard') });
+  }
 
   const flatten = (items) => items.flatMap((i) => i.subItems || [i]);
   const [first, ...others] = groups;

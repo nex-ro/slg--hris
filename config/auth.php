@@ -39,6 +39,7 @@ return [
         'web' => [
             'driver' => 'session',
             'provider' => 'users',
+            'remember' => 60 * 24 * 7, // cookie "ingat saya" juga 1 minggu
         ],
     ],
 

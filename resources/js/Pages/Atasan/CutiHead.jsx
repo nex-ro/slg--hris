@@ -5,6 +5,7 @@ import {
   XCircle, X, AlertCircle, ChevronLeft, ChevronRight, Plus, Search, Save ,Trash2 
 } from 'lucide-react';
 import LayoutTemplate from "@/Layouts/LayoutTemplate";
+import TombolAcc from '@/Components/TombolAcc';
 import { toast } from 'react-toastify';
 import { confirmToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
@@ -657,7 +658,7 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
     if (!jatahCuti || jatahCuti.length === 0) return [];
     return jatahCuti.filter(jatah => {
       const sisaCuti = parseFloat(jatah.sisa_cuti);
-      return sisaCuti > 0 && (jatah.is_current || jatah.is_borrowable);
+      return sisaCuti > 0 && (jatah.is_current || (jatah.is_borrowable && (jatah.batas_pinjam ?? 1) > 0));
     });
   };
 
@@ -679,7 +680,7 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
         <tbody className="divide-y divide-gray-200">
           <tr>
             <td className="py-2 text-sm text-gray-700 w-1/3">Tahun ke</td>
-            <td className="py-2 text-sm text-gray-900">: {jatahCuti[0].tahun_ke || '1'}</td>
+            <td className="py-2 text-sm text-gray-900">: {jatahCuti[0].tahun_ke ?? '1'}</td>
           </tr>
           <tr>
             <td className="py-2 text-sm text-gray-700">TMK</td>
@@ -700,16 +701,18 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
           </tr>
                     
 
+          {Number(jatahCuti[0].tahun_ke) > 0 && (
+            <tr>
+              <td className="py-2 text-sm text-gray-700">Dipinjam untuk tahun ke {Number(jatahCuti[0].tahun_ke) - 1}</td>
+              <td className="py-2 text-sm text-gray-900">
+                : {formatHari(jatahCuti[0].dipinjam_sebelumnya || 0)} hari
+              </td>
+            </tr>
+          )}
           <tr>
-            <td className="py-2 text-sm text-gray-700">Dipinjam untuk tahun ke 0</td>
+            <td className="py-2 text-sm text-gray-700">Dapat dipinjam cuti tahun ke {Number(jatahCuti[0].tahun_ke) + 1}</td>
             <td className="py-2 text-sm text-gray-900">
-              : {formatHari(jatahCuti[0].pinjam_tahun_0 || 0)} hari
-            </td>
-          </tr>
-          <tr>
-            <td className="py-2 text-sm text-gray-700">Dapat dipinjam cuti tahun ke 2</td>
-            <td className="py-2 text-sm text-gray-900">
-              : {formatHari(jatahCuti[1]?.sisa_cuti || 0)} hari
+              : {formatHari(jatahCuti[1]?.batas_pinjam ?? jatahCuti[1]?.sisa_cuti ?? 0)} hari
             </td>
           </tr>
           <tr>
@@ -1112,24 +1115,10 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                         <span className="text-xs text-gray-400 text-center">-</span>
                       )}
                       {canApproveAsAtasan(cuti) && (
-                        <div className="flex gap-1">
-                          <button
-                            onClick={() => handleApproval(cuti.id, 'atasan', 'disetujui')}
-                            className="flex-1 flex items-center justify-center gap-1 px-1.5 py-1 bg-green-600 text-white text-[10px] rounded hover:bg-green-700 transition-colors"
-                            title="Setujui"
-                          >
-                            <CheckCircle className="w-3 h-3" />
-                            <span className="hidden sm:inline">Terima</span>
-                          </button>
-                          <button
-                            onClick={() => handleApproval(cuti.id, 'atasan', 'ditolak')}
-                            className="flex-1 flex items-center justify-center gap-1 px-1.5 py-1 bg-red-600 text-white text-[10px] rounded hover:bg-red-700 transition-colors"
-                            title="Tolak"
-                          >
-                            <XCircle className="w-3 h-3" />
-                            <span className="hidden sm:inline">Tolak</span>
-                          </button>
-                        </div>
+                        <TombolAcc
+                              onSetuju={() => handleApproval(cuti.id, 'atasan', 'disetujui')}
+                              onTolak={() => handleApproval(cuti.id, 'atasan', 'ditolak')}
+                            />
                       )}
                     </div>
                   </td>
@@ -1149,24 +1138,10 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                         <span className="text-xs text-gray-400 text-center">-</span>
                       )}
                       {canApproveAsHRD(cuti) && (
-                        <div className="flex gap-1">
-                          <button
-                            onClick={() => handleApproval(cuti.id, 'hrd', 'disetujui')}
-                            className="flex-1 flex items-center justify-center gap-1 px-1.5 py-1 bg-green-600 text-white text-[10px] rounded hover:bg-green-700 transition-colors"
-                            title="Setujui"
-                          >
-                            <CheckCircle className="w-3 h-3" />
-                            <span className="hidden sm:inline">Terima</span>
-                          </button>
-                          <button
-                            onClick={() => handleApproval(cuti.id, 'hrd', 'ditolak')}
-                            className="flex-1 flex items-center justify-center gap-1 px-1.5 py-1 bg-red-600 text-white text-[10px] rounded hover:bg-red-700 transition-colors"
-                            title="Tolak"
-                          >
-                            <XCircle className="w-3 h-3" />
-                            <span className="hidden sm:inline">Tolak</span>
-                          </button>
-                        </div>
+                        <TombolAcc
+                              onSetuju={() => handleApproval(cuti.id, 'hrd', 'disetujui')}
+                              onTolak={() => handleApproval(cuti.id, 'hrd', 'ditolak')}
+                            />
                       )}
                     </div>
                   </td>
@@ -1186,24 +1161,10 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                         <span className="text-xs text-gray-400 text-center">-</span>
                       )}
                       {canApproveAsPimpinan(cuti) && (
-                        <div className="flex gap-1">
-                          <button
-                            onClick={() => handleApproval(cuti.id, 'pimpinan', 'disetujui')}
-                            className="flex-1 flex items-center justify-center gap-1 px-1.5 py-1 bg-green-600 text-white text-[10px] rounded hover:bg-green-700 transition-colors"
-                            title="Setujui"
-                          >
-                            <CheckCircle className="w-3 h-3" />
-                            <span className="hidden sm:inline">Terima</span>
-                          </button>
-                          <button
-                            onClick={() => handleApproval(cuti.id, 'pimpinan', 'ditolak')}
-                            className="flex-1 flex items-center justify-center gap-1 px-1.5 py-1 bg-red-600 text-white text-[10px] rounded hover:bg-red-700 transition-colors"
-                            title="Tolak"
-                          >
-                            <XCircle className="w-3 h-3" />
-                            <span className="hidden sm:inline">Tolak</span>
-                          </button>
-                        </div>
+                        <TombolAcc
+                              onSetuju={() => handleApproval(cuti.id, 'pimpinan', 'disetujui')}
+                              onTolak={() => handleApproval(cuti.id, 'pimpinan', 'ditolak')}
+                            />
                       )}
                     </div>
                   </td>
@@ -1336,6 +1297,7 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                       <option key={jatah.id} value={jatah.id}>
                         Tahun ke-{jatah.tahun_ke} - Sisa: {formatHari(jatah.sisa_cuti)} hari
                         {jatah.is_borrowable ? ' (Pinjam periode depan)' : ''}
+                        {jatah.batas_pinjam != null ? ` - maks. ${formatHari(jatah.batas_pinjam)} hari` : ''}
                       </option>
                     ))}
                   </select>
@@ -1854,7 +1816,7 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
 
         {/* Loading Overlay */}
         {loadingOverlay && (
-          <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+          <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-[99999] flex items-center justify-center">
             <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
               <div className="relative">
                 <div className="w-20 h-20 border-4 border-blue-200 rounded-full"></div>

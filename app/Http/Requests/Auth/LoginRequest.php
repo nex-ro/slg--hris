@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Auth;
 
+use App\Models\User;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
@@ -11,6 +12,8 @@ use Illuminate\Validation\ValidationException;
 
 class LoginRequest extends FormRequest
 {
+    private ?array $akun = null;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -27,9 +30,14 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => ['required', 'string', 'email'],
+            'username' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string'],
         ];
+    }
+
+    public function messages(): array
+    {
+        return ['username.required' => 'Username atau email wajib diisi.'];
     }
 
     /**
@@ -41,11 +49,11 @@ class LoginRequest extends FormRequest
 {
     $this->ensureIsNotRateLimited();
 
-    if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+    if (! Auth::attempt($this->akun() + ['password' => $this->input('password')], $this->boolean('remember'))) {
         RateLimiter::hit($this->throttleKey());
 
         throw ValidationException::withMessages([
-            'email' => trans('auth.failed'),
+            'username' => 'Username/email atau password salah.',
         ]);
     }
 
@@ -56,7 +64,7 @@ class LoginRequest extends FormRequest
     if (!$user->active) {
         Auth::logout();
         throw ValidationException::withMessages([
-            'email' => 'Akun Anda tidak aktif. Silakan hubungi administrator.',
+            'username' => 'Akun Anda tidak aktif. Silakan hubungi administrator.',
         ]);
     }
 
@@ -64,13 +72,38 @@ class LoginRequest extends FormRequest
     if ($user->tanggal_keluar !== null && $user->tanggal_keluar <= now()->toDateString()) {
         Auth::logout();
         throw ValidationException::withMessages([
-            'email' => 'Akun Anda sudah tidak aktif sejak ' . date('d/m/Y', strtotime($user->tanggal_keluar)) . '.',
+            'username' => 'Akun Anda sudah tidak aktif sejak ' . date('d/m/Y', strtotime($user->tanggal_keluar)) . '.',
         ]);
     }
     // SAMPAI SINI
 
     RateLimiter::clear($this->throttleKey());
 }
+
+    /**
+     * Kolom "username" boleh diisi email atau username. Email didahulukan karena pasti milik satu orang.
+     *
+     * @return array{email: string}|array{username: string}
+     */
+    private function akun(): array
+    {
+        if ($this->akun !== null) {
+            return $this->akun;
+        }
+
+        $isian = trim((string) $this->input('username'));
+
+        if (str_contains($isian, '@')) {
+            $email = User::whereRaw('LOWER(email) = ?', [mb_strtolower($isian)])->value('email');
+
+            if ($email !== null) {
+                return $this->akun = ['email' => $email];
+            }
+        }
+
+        // Huruf besar/kecil dan spasi ganda pada username tidak dibedakan
+        return $this->akun = ['username' => User::cariUsername($isian)->value('username') ?? $isian];
+    }
 
     /**
      * Ensure the login request is not rate limited.
@@ -88,7 +121,7 @@ class LoginRequest extends FormRequest
         $seconds = RateLimiter::availableIn($this->throttleKey());
 
         throw ValidationException::withMessages([
-            'email' => trans('auth.throttle', [
+            'username' => trans('auth.throttle', [
                 'seconds' => $seconds,
                 'minutes' => ceil($seconds / 60),
             ]),
@@ -100,6 +133,11 @@ class LoginRequest extends FormRequest
      */
     public function throttleKey(): string
     {
-        return Str::transliterate(Str::lower($this->string('email')).'|'.$this->ip());
+        // Dihitung per akun, supaya berganti antara email dan username tidak menambah jatah percobaan
+        $akun = $this->akun();
+        $kunci = User::where(array_key_first($akun), reset($akun))->value('id')
+            ?? User::rapikanUsername($this->input('username'));
+
+        return Str::transliterate(Str::lower((string) $kunci).'|'.$this->ip());
     }
 }

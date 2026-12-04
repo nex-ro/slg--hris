@@ -32,9 +32,13 @@ return [
     |
     */
 
-    'lifetime' => (int) env('SESSION_LIFETIME', 120),
+    // Sengaja tidak membaca .env: login berlaku 1 minggu (dalam menit)
+    'lifetime' => 60 * 24 * 7,
 
-    'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
+    'expire_on_close' => false,
+
+    // Batas mutlak sejak login (menit), dipakai middleware BatasiUmurLogin
+    'max_age' => 60 * 24 * 7,
 
     /*
     |--------------------------------------------------------------------------

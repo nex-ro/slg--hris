@@ -16,6 +16,7 @@ class UndanganBergabungPegawai extends Mailable implements ShouldQueue
 
     public string $namaPegawai;
     public string $emailPegawai;
+    public string $usernamePegawai = '';
     public string $activationUrl;
     public string $divisi;
     public string $jabatan;
@@ -24,6 +25,7 @@ class UndanganBergabungPegawai extends Mailable implements ShouldQueue
     {
         $this->namaPegawai = $user->name;
         $this->emailPegawai = $user->email;
+        $this->usernamePegawai = (string) $user->username;
         $this->divisi = $user->divisi ?: '-';
         $this->jabatan = $user->jabatan ?: '-';
 

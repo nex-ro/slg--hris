@@ -10,7 +10,8 @@ Artisan::command('inspire', function () {
 
 Schedule::command('tes:schedule')->everyMinute();
 
-Schedule::command('cuti:update-jatah')
+// Melengkapi jatah periode berjalan & periode depan; tanggal yang terlewat ikut tersusul
+Schedule::command('cuti:isi-jatah')
     ->dailyAt('00:01')
     ->withoutOverlapping()
     ->appendOutputTo(storage_path('logs/jatah-cuti.log'));

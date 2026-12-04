@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import TombolAcc from '@/Components/TombolAcc';
 import { PlusCircle, Eye, Trash2, X, FileText, Search, Check, XCircle, ChevronDown } from 'lucide-react';
 import { Head, router } from '@inertiajs/react';
 import LayoutTemplate from "@/Layouts/LayoutTemplate";
@@ -236,22 +237,10 @@ const Resign = ({ resigns: initialResigns = [], users: initialUsers = [] }) => {
                         </td>
                         <td className="px-6 py-4">
                           {resign.status === 'Diajukan' ? (
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => handleStatusChange(resign.id, resign.status, 'terima')}
-                                className="flex items-center gap-1 px-3 py-1 bg-green-600 text-white text-sm rounded-md hover:bg-green-700 transition"
-                              >
-                                <Check size={16} />
-                                Terima
-                              </button>
-                              <button
-                                onClick={() => handleStatusChange(resign.id, resign.status, 'tolak')}
-                                className="flex items-center gap-1 px-3 py-1 bg-red-600 text-white text-sm rounded-md hover:bg-red-700 transition"
-                              >
-                                <XCircle size={16} />
-                                Tolak
-                              </button>
-                            </div>
+                            <TombolAcc
+                              onSetuju={() => handleStatusChange(resign.id, resign.status, 'terima')}
+                              onTolak={() => handleStatusChange(resign.id, resign.status, 'tolak')}
+                            />
                           ) : resign.status === 'Diproses' ? (
                             <div className="relative inline-block">
                               <select

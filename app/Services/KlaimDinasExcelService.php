@@ -46,8 +46,16 @@ class KlaimDinasExcelService
                     $sheet->setCellValue($col . $r, null);
                 }
             }
+            // Baris contoh di template ada yang disembunyikan, ditinggikan, atau berfont kecil.
+            // Dikembalikan ke bentuk biasa agar baris total dan kotak transfer tidak hilang/mengecil.
+            for ($r = 6; $r <= $highestTemplateRow; $r++) {
+                $sheet->getRowDimension($r)->setVisible(true)->setRowHeight(-1);
+            }
             $sheet->getStyle("A6:G{$highestTemplateRow}")->applyFromArray([
                 'font' => [
+                    'name' => 'Calibri',
+                    'size' => 11,
+                    'color' => ['rgb' => '000000'],
                     'bold' => false,
                     'italic' => false,
                     'underline' => Font::UNDERLINE_NONE,
@@ -83,10 +91,10 @@ class KlaimDinasExcelService
 
         $periodeText = 'Periode dinas: ';
         if ($klaim->periode_awal && $klaim->periode_akhir) {
-            $periodeText .= Carbon::parse($klaim->periode_awal)->translatedFormat('d F Y')
-                . ' - ' . Carbon::parse($klaim->periode_akhir)->translatedFormat('d F Y');
+            $periodeText .= Carbon::parse($klaim->periode_awal)->locale('id')->translatedFormat('d F Y')
+                . ' - ' . Carbon::parse($klaim->periode_akhir)->locale('id')->translatedFormat('d F Y');
         } elseif ($klaim->periode_awal) {
-            $periodeText .= Carbon::parse($klaim->periode_awal)->translatedFormat('d F Y');
+            $periodeText .= Carbon::parse($klaim->periode_awal)->locale('id')->translatedFormat('d F Y');
         } else {
             $periodeText .= '-';
         }
@@ -142,6 +150,7 @@ class KlaimDinasExcelService
                 $sheet->setCellValue('C' . $currentRow, $item->rincian_biaya);
                 $sheet->mergeCells("C{$currentRow}:D{$currentRow}");
                 $sheet->getStyle("C{$currentRow}:D{$currentRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+                $this->bungkusTeks($sheet, "C{$currentRow}:D{$currentRow}", (string) $item->rincian_biaya, ['C', 'D'], $currentRow);
 
                 $sheet->setCellValue('E' . $currentRow, (float) $item->nominal);
                 $sheet->getStyle('E' . $currentRow)->getNumberFormat()->setFormatCode(self::FORMAT_RP);
@@ -171,9 +180,11 @@ class KlaimDinasExcelService
         $sheet->mergeCells("B{$caRow}:D{$caRow}");
         $sheet->setCellValue('E' . $caRow, (float) $klaim->cash_advance);
 
-        $sheet->setCellValue('B' . $sisaRow, 'Total Sisa Kurang');
+        // Uang muka melebihi biaya: pemohon yang mengembalikan, ditulis "Sisa Lebih" tanpa angka minus
+        $lebih = round((float) $items->sum('nominal') - (float) $klaim->cash_advance, 2) < 0;
+        $sheet->setCellValue('B' . $sisaRow, $lebih ? 'Total Sisa Lebih' : 'Total Sisa Kurang');
         $sheet->mergeCells("B{$sisaRow}:D{$sisaRow}");
-        $sheet->setCellValue('E' . $sisaRow, "=E{$totalRow}-E{$caRow}");
+        $sheet->setCellValue('E' . $sisaRow, $lebih ? "=E{$caRow}-E{$totalRow}" : "=E{$totalRow}-E{$caRow}");
 
         $sheet->getStyle("E{$totalRow}:E{$sisaRow}")->getNumberFormat()->setFormatCode(self::FORMAT_RP);
         $sheet->getStyle("B{$totalRow}:D{$sisaRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
@@ -191,7 +202,7 @@ class KlaimDinasExcelService
         $codeRow = $titleRow + 1;
         $transferStart = $codeRow + 2;
 
-        $tglPengajuanStr = Carbon::parse($klaim->tanggal_pengajuan ?: now())->translatedFormat('d F Y');
+        $tglPengajuanStr = Carbon::parse($klaim->tanggal_pengajuan ?: now())->locale('id')->translatedFormat('d F Y');
         $kotaTgl = ($klaim->kota_penandatangan ?: 'Jakarta') . ', ' . $tglPengajuanStr;
         $sheet->setCellValue('B' . $dateRow, $kotaTgl);
         $sheet->getStyle('B' . $dateRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
@@ -204,9 +215,10 @@ class KlaimDinasExcelService
         $sheet->setCellValue('B' . $signSpace, $klaim->nama_lengkap);
         $sheet->setCellValue('B' . $titleRow, $klaim->jabatan ?: ($klaim->divisi ?: 'Pegawai'));
 
-        // HRD
-        $pemeriksaNama = trim($klaim->diperiksa_oleh_nama ?: \App\Models\Setting::getValue('dinas_ttd_hrd_nama', 'Jupiter'));
-        $pemeriksaJabatan = $klaim->diperiksa_oleh_jabatan ?: \App\Models\Setting::getValue('dinas_ttd_hrd_jabatan', 'Head Of IAD & HRD');
+        // HRD (nama pemeriksa hanya dipakai bila klaim masih berstatus diproses/disetujui)
+        $diperiksa = in_array($klaim->status, ['Diproses', 'Disetujui'], true);
+        $pemeriksaNama = trim(($diperiksa ? $klaim->diperiksa_oleh_nama : null) ?: \App\Models\Setting::getValue('dinas_ttd_hrd_nama', 'Jupiter'));
+        $pemeriksaJabatan = ($diperiksa ? $klaim->diperiksa_oleh_jabatan : null) ?: \App\Models\Setting::getValue('dinas_ttd_hrd_jabatan', 'Head Of IAD & HRD');
         $sheet->setCellValue('D' . $signSpace, $pemeriksaNama);
         $sheet->setCellValue('D' . $titleRow, $pemeriksaJabatan);
 
@@ -247,6 +259,10 @@ class KlaimDinasExcelService
         $sheet->getStyle("B{$transferStart}:C{$transferEnd}")->getBorders()->getAllBorders()
             ->setBorderStyle(Border::BORDER_THIN);
 
+        // Area cetak mengikuti jumlah baris: selebar satu halaman
+        $sheet->getPageSetup()->setPrintArea("B1:E{$transferEnd}");
+        $sheet->getPageSetup()->setFitToWidth(1)->setFitToHeight(0);
+
         // ===== Simpan ke file sementara =====
         $tempDir = storage_path('app/temp_excel');
         if (!file_exists($tempDir)) {
@@ -260,6 +276,30 @@ class KlaimDinasExcelService
         $writer->save($filePath);
 
         return $filePath;
+    }
+
+    /**
+     * Bungkus teks panjang pada sel gabungan. Excel tidak menyesuaikan tinggi baris
+     * sel gabungan secara otomatis, jadi tingginya dihitung dari panjang teks.
+     */
+    private function bungkusTeks(Worksheet $sheet, string $range, string $teks, array $kolom, int $baris): void
+    {
+        $lebar = 0;
+        foreach ($kolom as $col) {
+            $w = $sheet->getColumnDimension($col)->getWidth();
+            $lebar += $w > 0 ? $w : 8.43;
+        }
+
+        $perBaris = max(10, (int) floor($lebar * 0.95));
+        $jumlah = 0;
+        foreach (preg_split('/\r\n|\r|\n/', $teks) as $paragraf) {
+            $jumlah += count(explode("\n", wordwrap($paragraf, $perBaris, "\n", true)));
+        }
+
+        $sheet->getStyle($range)->getAlignment()->setWrapText(true);
+        if ($jumlah > 1) {
+            $sheet->getRowDimension($baris)->setRowHeight($jumlah * 15);
+        }
     }
 
     /**

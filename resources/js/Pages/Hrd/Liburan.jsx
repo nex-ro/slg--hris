@@ -682,7 +682,7 @@ export default function Index({flash, auth, holidays, allHolidays }) {
                 }
             `}</style>
               {loadingOverlay && (
-      <div style={{margin:"0px" ,padding:"0px"}}className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+      <div style={{margin:"0px" ,padding:"0px"}}className="fixed inset-0 bg-black bg-opacity-50 z-[99999] flex items-center justify-center">
         <div  className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
           <div className="relative">
             <div className="w-20 h-20 border-4 border-blue-200 rounded-full"></div>

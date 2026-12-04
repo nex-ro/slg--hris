@@ -53,6 +53,8 @@ export default function CreateKlaim({ spdList = [] }) {
   const totalRealisasi = items.reduce((acc, curr) => acc + (parseFloat(curr.nominal) || 0), 0);
   const cashAdvanceVal = parseFloat(formData.cash_advance) || 0;
   const totalSisaKurang = totalRealisasi - cashAdvanceVal;
+  // Format tanggal YYYY-MM-DD bisa dibandingkan langsung
+  const periodeTerbalik = Boolean(formData.periode_awal && formData.periode_akhir && formData.periode_akhir < formData.periode_awal);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -188,6 +190,11 @@ export default function CreateKlaim({ spdList = [] }) {
       return;
     }
 
+    if (periodeTerbalik) {
+      toast.warning('Periode dinas selesai tidak boleh sebelum periode mulai!');
+      return;
+    }
+
     // Validasi items
     const validItems = items.filter(it => it.rincian_biaya.trim() !== '' && parseFloat(it.nominal) > 0);
     if (validItems.length === 0) {
@@ -254,7 +261,7 @@ export default function CreateKlaim({ spdList = [] }) {
       
       {/* Loading Overlay Menutup Halaman Saat Mengirim */}
       {isSubmitting && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-sm w-full shadow-2xl flex flex-col items-center text-center space-y-4 animate-in fade-in zoom-in-95 duration-200">
             <div className="relative">
               <div className="w-16 h-16 border-4 border-blue-200 rounded-full"></div>
@@ -351,8 +358,8 @@ export default function CreateKlaim({ spdList = [] }) {
               <strong className="text-gray-800">{formatRupiah(submittedKlaim?.cashAdvanceVal)}</strong>
             </div>
             <div className="flex justify-between pt-1 text-sm">
-              <span className="font-bold text-gray-700">Total Sisa Kurang:</span>
-              <strong className="font-bold text-blue-700">{formatRupiah(submittedKlaim?.totalSisaKurang)}</strong>
+              <span className="font-bold text-gray-700">{submittedKlaim?.totalSisaKurang < 0 ? 'Total Sisa Lebih:' : 'Total Sisa Kurang:'}</span>
+              <strong className="font-bold text-blue-700">{formatRupiah(Math.abs(submittedKlaim?.totalSisaKurang || 0))}</strong>
             </div>
           </div>
 
@@ -440,11 +447,15 @@ export default function CreateKlaim({ spdList = [] }) {
                 <input
                   type="text"
                   name="nomor_surat_dinas"
+                  list="daftar-spd"
                   value={formData.nomor_surat_dinas}
                   onChange={handleInputChange}
-                  placeholder="Contoh: 015/SLG-HO/SPD/XI/2025"
+                  placeholder="Contoh: 389/HO-SPD/12/2026"
                   className="w-full text-xs sm:text-sm border border-gray-200 rounded-xl px-3.5 py-2.5 bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500 transition-all"
                 />
+                <datalist id="daftar-spd">
+                  {spdList.map((nomor) => <option key={nomor} value={nomor} />)}
+                </datalist>
               </div>
             </div>
 
@@ -486,8 +497,13 @@ export default function CreateKlaim({ spdList = [] }) {
                   name="periode_akhir"
                   value={formData.periode_akhir}
                   onChange={handleInputChange}
+                  min={formData.periode_awal || undefined}
+                  aria-invalid={periodeTerbalik}
                   className="w-full text-xs sm:text-sm border border-gray-200 rounded-xl px-3.5 py-2.5 bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500 transition-all"
                 />
+                {periodeTerbalik && (
+                  <p className="text-[11px] text-red-600 mt-1">Periode dinas selesai tidak boleh sebelum periode mulai.</p>
+                )}
               </div>
             </div>
           </div>
@@ -647,11 +663,11 @@ export default function CreateKlaim({ spdList = [] }) {
 
                   <div className="flex justify-between items-center pt-2 border-t border-dashed border-gray-200">
                     <div>
-                      <span className="font-bold text-gray-800 text-sm">Total Sisa Kurang:</span>
+                      <span className="font-bold text-gray-800 text-sm">{totalSisaKurang < 0 ? 'Total Sisa Lebih:' : 'Total Sisa Kurang:'}</span>
                       <p className="text-[11px] text-gray-400">Total Realisasi dikurangi Cash Advance</p>
                     </div>
                     <span className={`font-black text-lg ${totalSisaKurang >= 0 ? 'text-blue-700' : 'text-amber-600'}`}>
-                      {formatRupiah(totalSisaKurang)}
+                      {formatRupiah(Math.abs(totalSisaKurang))}
                     </span>
                   </div>
                 </div>
@@ -751,11 +767,11 @@ export default function CreateKlaim({ spdList = [] }) {
                       </div>
                       <div className="flex justify-between items-center pt-2 border-t border-dashed border-gray-300">
                         <div>
-                          <span className="font-bold text-gray-800">Total Sisa Kurang:</span>
+                          <span className="font-bold text-gray-800">{totalSisaKurang < 0 ? 'Total Sisa Lebih:' : 'Total Sisa Kurang:'}</span>
                           <p className="text-[10px] text-gray-400">Total Realisasi dikurangi Cash Advance</p>
                         </div>
                         <span className={`font-black text-lg ${totalSisaKurang >= 0 ? 'text-blue-700' : 'text-amber-600'}`}>
-                          {formatRupiah(totalSisaKurang)}
+                          {formatRupiah(Math.abs(totalSisaKurang))}
                         </span>
                       </div>
                     </div>

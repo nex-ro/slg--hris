@@ -98,6 +98,7 @@ class UserController extends Controller
         $search = $request->search;
         $query->where(function($q) use ($search) {
             $q->where('name', 'like', "%{$search}%")
+              ->orWhere('username', 'like', "%{$search}%")
               ->orWhere('email', 'like', "%{$search}%")
               ->orWhere('id', 'like', "%{$search}%");
         });
@@ -118,7 +119,7 @@ class UserController extends Controller
         $query->where('tower', $request->tower);
     }
 
-    $sortableColumns = ['id', 'name', 'email', 'role', 'active', 'tmk', 'tanggal_keluar', 'divisi', 'jabatan', 'tower'];
+    $sortableColumns = ['id', 'name', 'username', 'email', 'role', 'active', 'tmk', 'tanggal_keluar', 'divisi', 'jabatan', 'tower'];
     
     // Default sorting: jika tab resign, urutkan tanggal_keluar desc (paling baru), selain itu id asc
     $defaultSortBy = $request->status === 'resign' ? 'tanggal_keluar' : 'id';
@@ -215,7 +216,7 @@ class UserController extends Controller
      */
     private function validateAssignments(Request $request, ?User $user = null): array
     {
-        foreach (['extra_roles', 'positions'] as $key) {
+        foreach (['positions'] as $key) {
             if (is_string($request->input($key))) {
                 $request->merge([$key => json_decode($request->input($key), true)]);
             }
@@ -240,8 +241,6 @@ class UserController extends Controller
             'primary_is_head' => 'sometimes|boolean',
             'primary_is_manager' => 'sometimes|boolean',
             'primary_is_spv' => 'sometimes|boolean',
-            'extra_roles' => 'sometimes|array',
-            'extra_roles.*' => 'string|exists:roles,name',
             'positions' => 'sometimes|array|max:20',
             'positions.*.jabatan' => ['required', 'string', $allowed('jabatan')],
             'positions.*.divisi' => ['required', 'string', $allowed('divisi')],
@@ -272,11 +271,7 @@ class UserController extends Controller
             ]);
         }
 
-        $roles = array_map(
-            fn ($r) => strtolower(trim((string) $r)),
-            [$request->input('role'), ...($assignments['extra_roles'] ?? [])]
-        );
-        if (in_array('admin', $roles, true)) {
+        if (strtolower(trim((string) $request->input('role'))) === 'admin') {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'role' => 'Role admin hanya bisa diberikan oleh admin.',
             ]);
@@ -286,8 +281,7 @@ class UserController extends Controller
     /** Eksekutif tidak perlu mengisi data kerja. */
     private function towerRules(Request $request): array
     {
-        $roles = [$request->input('role'), ...(array) $request->input('extra_roles', [])];
-        $eksekutif = in_array('eksekutif', array_map(fn ($r) => strtolower(trim((string) $r)), $roles), true);
+        $eksekutif = strtolower(trim((string) $request->input('role'))) === 'eksekutif';
 
         return [$eksekutif ? 'nullable' : 'required', 'string'];
     }
@@ -331,6 +325,16 @@ class UserController extends Controller
             ->each(fn ($p) => $user->positions()->create($p));
     }
 
+    /** Username boleh kosong (diisi dari nama), tetapi tidak boleh sama dengan milik orang lain. */
+    private function usernameRules(?User $user = null): array
+    {
+        return ['nullable', 'string', 'max:100', function ($attribute, $value, $fail) use ($user) {
+            if (User::cariUsername($value)->when($user, fn ($q) => $q->where('id', '!=', $user->id))->exists()) {
+                $fail('Username sudah dipakai pegawai lain.');
+            }
+        }];
+    }
+
     public function store(Request $request)
     {
         $assignments = $this->validateAssignments($request);
@@ -339,6 +343,7 @@ class UserController extends Controller
         $validated = $request->validate([
             'id' => 'required|integer|unique:users,id', 
             'name' => 'required|string|max:255',
+            'username' => $this->usernameRules(),
             'email' => 'required|email|unique:users,email',
             'password' => 'required|string|min:8|confirmed',
             'role' => 'required|string',
@@ -350,11 +355,16 @@ class UserController extends Controller
             'jabatan' => 'required|string|max:255',
             'tower' => $this->towerRules($request),
             'keterangan' => 'nullable|string',
+            'default_tidak_makan' => 'boolean',
+            'perlu_absensi' => 'boolean',
+            'terima_email' => 'boolean',
             'ttd' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048'
         ], [
             'id.unique' => 'ID Pegawai sudah digunakan.',
         ]);
         $validated['password'] = Hash::make($validated['password']);
+        // Kosong: model mengisinya dengan nama
+        $validated['username'] = User::rapikanUsername($validated['username'] ?? '') ?: null;
 
         if ($request->hasFile('ttd')) {
             $file = $request->file('ttd');
@@ -372,7 +382,7 @@ class UserController extends Controller
             if (!empty($validated['role'])) {
                 $roleName = strtolower(trim($validated['role']));
                 \Spatie\Permission\Models\Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
-                $createdUser->syncRoles(array_values(array_unique([$roleName, ...($assignments['extra_roles'] ?? [])])));
+                $createdUser->syncRoles([$roleName]);
             }
             $this->savePositions($createdUser, $assignments['positions'] ?? []);
 
@@ -390,6 +400,7 @@ class UserController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
+            'username' => $this->usernameRules($user),
             'email' => 'required|email|unique:users,email,' . $id,
             'password' => 'nullable|string|min:8|confirmed',
             'role' => 'required|string',
@@ -401,12 +412,20 @@ class UserController extends Controller
             'jabatan' => 'required|string|max:255',
             'keterangan' => 'nullable|string',
             'tower' => $this->towerRules($request),
+            'default_tidak_makan' => 'boolean',
+            'perlu_absensi' => 'boolean',
+            'terima_email' => 'boolean',
             'ttd' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048'
         ]);
         if (!empty($validated['password'])) {
             $validated['password'] = Hash::make($validated['password']);
         } else {
             unset($validated['password']);
+        }
+        if (array_key_exists('username', $validated)) {
+            // Dikosongkan: kembali memakai nama
+            $validated['username'] = User::rapikanUsername($validated['username'])
+                ?: User::usernameUnik($validated['name'], $user->id, $validated['email']);
         }
 
         if ($request->hasFile('ttd')) {
@@ -421,7 +440,6 @@ class UserController extends Controller
         }
 
         DB::transaction(function () use ($user, $validated, $assignments) {
-            $oldRole = strtolower(trim((string) $user->role));
             foreach (['primary_is_head', 'primary_is_manager', 'primary_is_spv'] as $flag) {
                 if (array_key_exists($flag, $assignments)) {
                     $validated[$flag] = (bool) $assignments[$flag];
@@ -432,18 +450,8 @@ class UserController extends Controller
                 $roleName = strtolower(trim($validated['role']));
                 \Spatie\Permission\Models\Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
 
-                if (array_key_exists('extra_roles', $assignments)) {
-                    $roles = array_values(array_unique([$roleName, ...$assignments['extra_roles']]));
-                } else {
-                    // Tanpa daftar role tambahan: ganti role utama saja, sisanya dipertahankan
-                    $roles = $user->getRoleNames()
-                        ->reject(fn ($name) => $roleName !== $oldRole && $name === $oldRole)
-                        ->push($roleName)
-                        ->unique()
-                        ->values()
-                        ->all();
-                }
-                $user->syncRoles($roles);
+                // Satu pegawai satu role
+                $user->syncRoles([$roleName]);
             }
             if (array_key_exists('positions', $assignments)) {
                 $this->savePositions($user, $assignments['positions']);
@@ -593,6 +601,11 @@ class UserController extends Controller
             ->whereIn('status', ['Diajukan', 'Diproses'])
             ->count(),
     ];
+
+    if ($jatahCuti) {
+        // Hanya untuk tampilan, tidak disimpan
+        $jatahCuti->pinjam_tahun_prev = app(\App\Services\PeriodeCuti::class)->dipinjamSebelumnya($jatahCuti, auth()->user()->tmk);
+    }
 
     return Inertia::render('User/Dashboard', [
         'jatahCuti' => $jatahCuti,

@@ -81,7 +81,8 @@ class UpdateJatahCutiCommand extends Command
                         // Cek apakah jatah cuti untuk tahun ke ini sudah ada
                         $existingJatahCuti = JatahCuti::where('uid', $user->id)
                             ->where('tahun_ke', $tahunKe)
-                            ->where('tahun', $tahunCuti)
+                            // Jatah tahun ke-1 bisa sudah dibuat lebih dulu untuk dipinjam
+                            ->when($tahunKe > 1, fn ($q) => $q->where('tahun', $tahunCuti))
                             ->first();
                         
                         if (!$existingJatahCuti) {

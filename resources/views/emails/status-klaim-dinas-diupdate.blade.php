@@ -40,7 +40,7 @@
                     <td>{{ $cashAdvance }}</td>
                 </tr>
                 <tr style="background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;">
-                    <th align="left" style="color: #475569;">Total Sisa Kurang</th>
+                    <th align="left" style="color: #475569;">{{ $labelSisa ?? 'Total Sisa Kurang' }}</th>
                     <td><strong>{{ $sisaKurang }}</strong></td>
                 </tr>
                 @if(!empty($diperiksaOleh))

@@ -52,6 +52,15 @@ class HandleInertiaRequests extends Middleware
             }
         }
 
+        $bisaMenyetujuiCuti = false;
+        if ($user) {
+            try {
+                $bisaMenyetujuiCuti = $user->bisaMenyetujuiCuti();
+            } catch (\Throwable $e) {
+                // Fallback aman jika tabel terkait belum dimigrasi
+            }
+        }
+
         return [
             ...parent::share($request),
             'auth' => [
@@ -59,6 +68,7 @@ class HandleInertiaRequests extends Middleware
                 'roles' => $roles,
                 'permissions' => $permissions,
                 'head_divisions' => $headDivisions,
+                'bisa_menyetujui_cuti' => $bisaMenyetujuiCuti,
             ],
             'csrf_token' => csrf_token(),
         ];

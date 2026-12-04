@@ -9,7 +9,7 @@ use Illuminate\Support\Collection;
  * Pilihan penyetuju & penerima tugas pada form cuti, sesuai divisi pemohon:
  * Atasan   : Manager/SPV divisi pemohon yang tingkatnya di atas pemohon.
  * HRD      : seluruh orang HRD (Head, Manager, SPV, staff).
- * Pimpinan : Head divisi pemohon; pemohon yang Head (atau divisi tanpa Head) ke Direktur.
+ * Pimpinan : Head divisi pemohon atau Direktur; pemohon yang Head hanya ke Direktur.
  * Rekan    : orang yang satu divisi dengan pemohon.
  */
 class CutiApproval
@@ -25,10 +25,11 @@ class CutiApproval
 
         $atasan = $isHead ? collect() : $own->where('is_head', false)->values();
 
-        $pimpinan = $isHead ? collect() : $own->where('is_head', true)->values();
-        if ($pimpinan->isEmpty()) {
-            $pimpinan = $this->dinas->direkturOptions($requester);
-        }
+        // Head divisi di urutan pertama (pilihan bawaan), lalu Direktur
+        $pimpinan = ($isHead ? collect() : $own->where('is_head', true))
+            ->concat($this->dinas->direkturOptions($requester))
+            ->unique('id')
+            ->values();
         // Divisi tanpa Head dan belum ada Direktur: semua Head, agar form tetap bisa diajukan
         if ($pimpinan->isEmpty()) {
             $pimpinan = $this->dinas->pimpinanOptions($requester)->where('level', 3)->values();

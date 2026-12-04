@@ -12,6 +12,8 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [
+            \App\Http\Middleware\BatasiUmurLogin::class,
+            \App\Http\Middleware\CatatAktivitas::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
         ]);
@@ -19,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'dinas-luar/claim/parse-excel',
         ]);
          $middleware->alias([
+            'admin'=>\App\Http\Middleware\Admin::class,
             'hrd'=>\App\Http\Middleware\Hrd::class,
             'head'=>\App\Http\Middleware\Atasan::class,
             'pegawai'=>\App\Http\Middleware\Pegawai::class,

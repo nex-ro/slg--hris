@@ -253,7 +253,7 @@ const user = auth.user;
                   <div className="flex items-start">
                     <AlertCircle className="w-4 h-4 text-orange-600 mr-2 mt-0.5" />
                     <p className="text-xs text-orange-700 font-medium">
-                      Pinjam dari tahun sebelumnya: {jatahCuti.pinjam_tahun_prev} hari
+                      Sudah dipinjam periode sebelumnya: {Number(jatahCuti.pinjam_tahun_prev)} hari
                     </p>
                   </div>
                 </div>
@@ -274,7 +274,7 @@ const user = auth.user;
         <div className="mt-6 bg-gradient-to-r from-blue-500 to-blue-600 rounded-lg shadow-md p-6 text-white">
           <h2 className="text-xl font-semibold mb-4">Aksi Cepat</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <button onClick={() => router.visit(route("pegawai.cuti"))} className="bg-white bg-opacity-20 hover:bg-opacity-30 transition-all duration-200 rounded-lg p-4 text-left">
+            <button onClick={() => router.visit(route(auth?.bisa_menyetujui_cuti ? "cuti.head" : "pegawai.cuti"))} className="bg-white bg-opacity-20 hover:bg-opacity-30 transition-all duration-200 rounded-lg p-4 text-left">
               <Calendar className="w-6 h-6 mb-2" />
               <p className="font-medium">Ajukan Cuti</p>
               <p className="text-sm opacity-90">Buat pengajuan cuti baru</p>

@@ -1,10 +1,10 @@
 import { buildMenu, divisionItem, dashboardDivisions } from '@/utils/menu';
 import React, { useState, useRef, useEffect } from 'react';
-import { Link, router, usePage } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { 
   Search, User, Settings, LayoutDashboard, Users, Calendar, LogOut, LogIn,
   Menu, X, Home, ChevronRight, ChevronDown, Activity, BarChart3, FileText,
-  List, ClipboardCheck, XCircle, FolderOpen, Calendar1, LogOutIcon, Clock,Thermometer,CalendarClock,MapPin, Cpu,
+  List, ClipboardCheck, XCircle, FolderOpen, Calendar1, LogOutIcon, Clock,Thermometer,CalendarClock,MapPin, Cpu, History,
   Umbrella,
   UmbrellaIcon,
   Package,
@@ -19,7 +19,6 @@ const LayoutTemplate = ({ children }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [expandedMenu, setExpandedMenu] = useState(null);
   const dropdownRef = useRef(null);
-  const [loadingOverlay, setLoadingOverlay] = useState(false);
 
   const currentPath = usePage().url;
   const userRole = auth?.user?.role;
@@ -32,27 +31,10 @@ const LayoutTemplate = ({ children }) => {
     window.location.href = '/login';
   }
 }, [auth]);
-useEffect(() => {
-  const handleStart = () => setLoadingOverlay(true);
-  const handleFinish = () => setLoadingOverlay(false);
-
-  router.on('start', handleStart);
-  router.on('finish', handleFinish);
-  router.on('error', handleFinish);
-
-  // Inertia router doesn't support removing listeners
-  // These are global events and won't cause memory leaks
-}, []);
-
   const getMenuItems = () => {
     const hrdMenu = [
       { icon: LayoutDashboard, label: 'Dashboard', href: '/HRD/dashboard' },
-      { icon: Users, label: 'Pegawai', href: '/pegawai',
-        subItems: [
-          { icon: List, label: 'Daftar Pegawai', href: '/pegawai/list' },
-          { icon: LogOutIcon, label: 'Resign', href: '/pegawai/resign' },
-        ]
-      },
+      { icon: Users, label: 'Pegawai', href: '/pegawai/list' },
       { icon: Calendar, label: 'Absensi', href: '/absensi',
         subItems: [
           { icon: List, label: 'List Absensi', href: '/absensi/list' },
@@ -60,7 +42,8 @@ useEffect(() => {
           { icon: XCircle, label: 'Input Absensi Tidak Hadir', href: '/absensi/input-tidak-hadir' },
           { icon: Calendar1, label: 'Atur Hari Libur', href: '/holidays' },
           { icon: FolderOpen, label: 'Dokumen Absensi', href: '/absensi/dokumen' },
-          { icon: Cpu, label: 'Log Mesin (ZKAccess)', href: '/absensi/zkaccess' },
+          // Sementara hanya untuk admin
+          ...(auth?.roles?.includes('admin') ? [{ icon: Cpu, label: 'Log Mesin (ZKAccess)', href: '/absensi/zkaccess' }] : []),
         ]
       },
       {
@@ -83,6 +66,7 @@ useEffect(() => {
         ],
       },
       { icon: Shield, label: 'Role & Akses', href: '/roles' },
+      ...(auth?.roles?.includes('admin') ? [{ icon: History, label: 'Log Aktivitas', href: '/log-aktivitas' }] : []),
       // { icon: BarChart3, label: 'Laporan', href: '/reports/index' },
     ];
 
@@ -206,20 +190,6 @@ useEffect(() => {
   return (
     <div className="min-h-screen bg-gray-50 flex relative">
       <ToastContainer />
-      {loadingOverlay && (
-  <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
-    <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
-      <div className="relative">
-        <div className="w-20 h-20 border-4 border-blue-200 rounded-full"></div>
-        <div className="w-20 h-20 border-4 border-blue-600 rounded-full border-t-transparent animate-spin absolute top-0 left-0"></div>
-      </div>
-      <div className="text-center">
-        <p className="text-lg font-semibold text-gray-800 mb-1">Loading</p>
-        <p className="text-sm text-gray-600">Mohon tunggu sebentar...</p>
-      </div>
-    </div>
-  </div>
-)}
       {sidebarOpen && (
         <div className="fixed inset-0 bg-black bg-opacity-50 z-20 lg:hidden" onClick={() => setSidebarOpen(false)} />
       )}

@@ -22,6 +22,7 @@ class User extends Authenticatable
     protected $fillable = [
         'id',
         'name',
+        'username',
         'email',
         'password',
         'role',
@@ -34,6 +35,9 @@ class User extends Authenticatable
         'primary_is_manager',
         'primary_is_spv',
         'keterangan',
+        'default_tidak_makan',
+        'perlu_absensi',
+        'terima_email',
         'tower',
         'ttd',
     ];
@@ -57,10 +61,55 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'default_tidak_makan' => 'boolean',
+            'perlu_absensi' => 'boolean',
+            'terima_email' => 'boolean',
             'primary_is_head' => 'boolean',
             'primary_is_manager' => 'boolean',
             'primary_is_spv' => 'boolean',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // Pegawai baru tanpa username memakai namanya
+        static::creating(function (User $user) {
+            if (trim((string) $user->username) === '') {
+                $user->username = self::usernameUnik($user->name, null, $user->email);
+            }
+        });
+    }
+
+    /** Username yang belum dipakai orang lain, berdasarkan $dasar (biasanya nama). Kembar diberi angka. */
+    public static function usernameUnik(?string $dasar, int|string|null $kecualiId = null, ?string $email = null): string
+    {
+        $dasar = mb_substr(self::rapikanUsername($dasar) ?: (strstr((string) $email, '@', true) ?: 'pegawai'), 0, 90);
+        $username = $dasar;
+
+        for ($n = 2; self::usernameDipakai($username, $kecualiId); $n++) {
+            $username = "{$dasar} {$n}";
+        }
+
+        return $username;
+    }
+
+    /** Buang spasi di ujung dan spasi ganda. */
+    public static function rapikanUsername(?string $username): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', (string) $username));
+    }
+
+    /** Huruf besar/kecil dianggap sama. */
+    public static function cariUsername(?string $username)
+    {
+        return static::query()->whereRaw('LOWER(username) = ?', [mb_strtolower(self::rapikanUsername($username))]);
+    }
+
+    private static function usernameDipakai(string $username, int|string|null $kecualiId): bool
+    {
+        return self::cariUsername($username)
+            ->when($kecualiId !== null, fn ($q) => $q->where('id', '!=', $kecualiId))
+            ->exists();
     }
 
     /** Urutan prioritas role untuk menentukan halaman awal & role utama. */
@@ -68,6 +117,37 @@ class User extends Authenticatable
 
     /** Role yang boleh melihat data semua divisi. */
     public const ALL_DIVISION_ROLES = ['admin', 'hrd', 'eksekutif', 'it'];
+
+    /** Pegawai yang masih bekerja pada atau setelah $tanggal (tanggal keluar = hari kerja terakhir). */
+    public function scopeBekerjaSejak($query, string $tanggal)
+    {
+        return $query->where(fn ($q) => $q->whereNull('tanggal_keluar')
+            ->orWhereDate('tanggal_keluar', '>=', $tanggal));
+    }
+
+    public function sudahKeluarPada(string $tanggal): bool
+    {
+        return $this->tanggal_keluar
+            && \Carbon\Carbon::parse($this->tanggal_keluar)->toDateString() < $tanggal;
+    }
+
+    /**
+     * Status pengganti untuk pegawai yang tidak perlu absensi: FP-TR pada hari kerja tanpa catatan.
+     * Null jika ia wajib absen, tanggalnya belum tiba, atau di luar masa kerjanya.
+     * Hari libur diperiksa oleh pemanggil.
+     */
+    public function statusTanpaAbsensi(string $tanggal): ?string
+    {
+        if ($this->perlu_absensi ?? true) {
+            return null;
+        }
+
+        $belumMasuk = $this->tmk && \Carbon\Carbon::parse($this->tmk)->toDateString() > $tanggal;
+
+        return $tanggal > now()->toDateString() || $belumMasuk || $this->sudahKeluarPada($tanggal)
+            ? null
+            : 'FP-TR';
+    }
 
     public function positions(): HasMany
     {
@@ -162,6 +242,35 @@ class User extends Authenticatable
         return $this->hasAnyRoleName(['head', 'atasan'])
             || $this->primary_is_head
             || $this->positions->contains('is_head', true);
+    }
+
+    /** SPV, Manager, atau Direktur: lewat role maupun centang di data pegawai. */
+    public function isSpvOrManager(): bool
+    {
+        return $this->hasAnyRoleName(['spv', 'supervisor', 'manager', 'direktur'])
+            || $this->primary_is_manager
+            || $this->primary_is_spv
+            || $this->positions->contains(fn ($p) => $p->is_manager || $p->is_spv);
+    }
+
+    /**
+     * Boleh membuka halaman persetujuan cuti (/head/cuti)? Head, SPV, Manager, atau siapa pun
+     * yang dipilih sebagai penyetuju. Admin menyetujui lewat Kelola Cuti.
+     */
+    public function bisaMenyetujuiCuti(): bool
+    {
+        if ($this->isAdmin()) {
+            return false;
+        }
+
+        return $this->isHead()
+            || $this->hasAnyRoleName(['eksekutif', 'it'])
+            || $this->isSpvOrManager()
+            || PemakaianCuti::where('uid', '!=', $this->id)
+                ->where(fn ($q) => $q->where('diketahui_atasan', $this->id)
+                    ->orWhere('diketahui_hrd', $this->id)
+                    ->orWhere('disetujui', $this->id))
+                ->exists();
     }
 
     public function isHeadOf(?string $divisi): bool

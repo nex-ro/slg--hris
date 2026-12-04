@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { X, ChevronDown, Search } from 'lucide-react';
 import { toast } from 'react-toastify';
 function formatDateLocal(dateObj) {
@@ -8,6 +9,41 @@ function formatDateLocal(dateObj) {
   return `${year}-${month}-${day}`;
 }
 
+
+// Daftar pilihan melayang di atas layar (tidak terpotong modal), menempel pada tombolnya
+function useFloatingStyle(open, buttonRef) {
+  const [style, setStyle] = useState(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+
+    const place = () => {
+      const rect = buttonRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const below = window.innerHeight - rect.bottom - 16;
+      const above = rect.top - 16;
+      const openUp = below < 320 && above > below;
+      setStyle({
+        position: 'fixed',
+        left: rect.left,
+        width: rect.width,
+        maxHeight: Math.min(480, openUp ? above : below),
+        ...(openUp ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+        zIndex: 10001,
+      });
+    };
+
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, buttonRef]);
+
+  return style;
+}
 
 function ManualInputModal({ isOpen, kalender, onClose, onSave, getCsrfToken, fetchWithCsrf }) {
   const [formData, setFormData] = useState({
@@ -27,6 +63,12 @@ function ManualInputModal({ isOpen, kalender, onClose, onSave, getCsrfToken, fet
 
   const userDropdownRef = useRef(null);
   const statusDropdownRef = useRef(null);
+  const statusButtonRef = useRef(null);
+  const statusMenuRef = useRef(null);
+  const userButtonRef = useRef(null);
+  const userMenuRef = useRef(null);
+  const statusMenuStyle = useFloatingStyle(isOpen && showStatusDropdown, statusButtonRef);
+  const userMenuStyle = useFloatingStyle(isOpen && showUserDropdown, userButtonRef);
   
   const showToast = (message, type) => {
   const options = {
@@ -90,10 +132,13 @@ useEffect(() => {
   // Close dropdowns when clicking outside
   useEffect(() => {
     const handleClickOutside = (event) => {
-      if (userDropdownRef.current && !userDropdownRef.current.contains(event.target)) {
+      // Daftar pilihan dirender di luar modal, jadi diperiksa terpisah
+      if (userDropdownRef.current && !userDropdownRef.current.contains(event.target)
+        && !userMenuRef.current?.contains(event.target)) {
         setShowUserDropdown(false);
       }
-      if (statusDropdownRef.current && !statusDropdownRef.current.contains(event.target)) {
+      if (statusDropdownRef.current && !statusDropdownRef.current.contains(event.target)
+        && !statusMenuRef.current?.contains(event.target)) {
         setShowStatusDropdown(false);
       }
     };
@@ -228,6 +273,7 @@ const handleSubmit = async () => {
               </label>
               <div className="relative">
                 <button
+                  ref={userButtonRef}
                   type="button"
                   onClick={() => {
                     setShowUserDropdown(!showUserDropdown);
@@ -241,10 +287,10 @@ const handleSubmit = async () => {
                   <ChevronDown className={`h-4 w-4 text-gray-400 transition-transform ${showUserDropdown ? 'rotate-180' : ''}`} />
                 </button>
                 
-                {showUserDropdown && (
-                  <div className="absolute w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg" style={{ zIndex: 10001 }}>
+                {showUserDropdown && userMenuStyle && createPortal(
+                  <div ref={userMenuRef} className="flex flex-col bg-white border border-gray-300 rounded-md shadow-2xl overflow-hidden" style={userMenuStyle}>
                     {/* Search Box */}
-                    <div className="p-3 border-b bg-gray-50">
+                    <div className="p-3 border-b bg-gray-50 shrink-0">
                       <div className="relative">
                         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
                         <input
@@ -258,8 +304,8 @@ const handleSubmit = async () => {
                       </div>
                     </div>
                     
-                    {/* User List - Show only 2 items, rest scrollable */}
-                    <div className="max-h-[140px] overflow-y-auto">
+                    {/* User List */}
+                    <div className="min-h-0 overflow-y-auto">
                       {loadingUsers ? (
                         <div className="p-4 text-center text-gray-500">
                           <div className="inline-block animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600"></div>
@@ -291,7 +337,8 @@ const handleSubmit = async () => {
                         ))
                       )}
                     </div>
-                  </div>
+                  </div>,
+                  document.body
                 )}
               </div>
             </div>
@@ -303,6 +350,7 @@ const handleSubmit = async () => {
               </label>
               <div className="relative">
                 <button
+                  ref={statusButtonRef}
                   type="button"
                   onClick={() => {
                     setShowStatusDropdown(!showStatusDropdown);
@@ -323,8 +371,8 @@ const handleSubmit = async () => {
                   <ChevronDown className={`h-4 w-4 text-gray-400 transition-transform ${showStatusDropdown ? 'rotate-180' : ''}`} />
                 </button>
                 
-                {showStatusDropdown && (
-                  <div className="absolute w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg max-h-[160px] overflow-y-auto" style={{ zIndex: 10001 }}>
+                {showStatusDropdown && statusMenuStyle && createPortal(
+                  <div ref={statusMenuRef} className="bg-white border border-gray-300 rounded-md shadow-2xl overflow-y-auto" style={statusMenuStyle}>
                     {statusOptions.map(option => (
                       <button
                         key={option.value}
@@ -348,7 +396,8 @@ const handleSubmit = async () => {
                         </div>
                       </button>
                     ))}
-                  </div>
+                  </div>,
+                  document.body
                 )}
               </div>
             </div>

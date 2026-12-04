@@ -2,10 +2,15 @@ import { useState, useEffect } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { Search, Plus, Edit2, Trash2, X, Calculator, CheckCircle, XCircle, Eye, Clock, User, Save, Download } from 'lucide-react';
 import LayoutTemplate from '@/Layouts/LayoutTemplate';
+import TombolAcc from '@/Components/TombolAcc';
 import { toast } from 'react-toastify';
 import { confirmToast, alertToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
 import { useCutiApprovers, labelPilihan } from '../../utils/cutiApprovers';
+import FilterBulan from '@/Components/FilterBulan';
+import ThSortir from '@/Components/ThSortir';
+import useSortir from '@/utils/useSortir';
+import { dalamPeriode, namaPeriode, periodeSekarang } from '@/utils/periode';
 
 function Cuti({ jatahCuti, users, tahunList, filters = {}, pemakaianCuti = [], auth }) {
   const [showModal, setShowModal] = useState(false);
@@ -23,8 +28,7 @@ function Cuti({ jatahCuti, users, tahunList, filters = {}, pemakaianCuti = [], a
   const [selectedUserGroup, setSelectedUserGroup] = useState(null);
   const [searchPengajuan, setSearchPengajuan] = useState('');
   const [currentPagePengajuan, setCurrentPagePengajuan] = useState(1);
-  const [selectedBulanPengajuan, setSelectedBulanPengajuan] = useState('');
-  const [selectedTahunPengajuan, setSelectedTahunPengajuan] = useState('');
+  const [periodePengajuan, setPeriodePengajuan] = useState(periodeSekarang);
   const itemsPerPagePengajuan = 10;
   const [searchJatah, setSearchJatah] = useState('');
   const [currentPageJatah, setCurrentPageJatah] = useState(1);
@@ -64,8 +68,20 @@ const [editStatusData, setEditStatusData] = useState({
   if (years < 1) {
     return 0;
   } else {
-    return years + 1; // ✅ PERBAIKAN: periode = tahun penuh + 1
+    return years; // periode = tahun kerja penuh, sama dengan "tahun ke" jatah otomatis
   }
+};
+
+// Pegawai di bawah 1 tahun: pinjam dari jatah tahun ke-1, maksimal 4 hari termasuk cuti bersama
+const sisaPinjamBaru = (userId, jatah) => {
+  const dipakai = pemakaianCutiArray
+    .filter(cuti =>
+      parseInt(cuti.uid) === parseInt(userId) &&
+      parseInt(cuti.jatah_cuti_id) === parseInt(jatah?.id) &&
+      cuti.status_final !== 'ditolak')
+    .reduce((sum, cuti) => sum + parseFloat(cuti.jumlah_hari || 0), 0);
+
+  return Math.max(0, Math.min(parseFloat(jatah?.sisa_cuti || 0), 4 - dipakai));
 };
 
 const calculatePendingCuti = (userId, jatahCutiId) => {
@@ -113,12 +129,15 @@ const openManualCutiModal = (userGroup) => {
     if (sisaEfektif > 0) {
       if (tahunKe < activePeriod) return true;
       if (tahunKe === activePeriod) return true;
-      if (tahunKe === activePeriod + 1 && activePeriod >= 1) return true;
+      if (tahunKe === activePeriod + 1) return activePeriod >= 1 || sisaPinjamBaru(userGroup.user.id, item) > 0;
     }
     return false;
   }).map(item => {
     const cutiDiproses = calculatePendingCuti(userGroup.user.id, item.id);
-    const sisaEfektif = parseFloat(item.sisa_cuti) - cutiDiproses;
+    const pinjamBaru = activePeriod === 0 && parseInt(item.tahun_ke) === 1;
+    const sisaEfektif = pinjamBaru
+      ? sisaPinjamBaru(userGroup.user.id, item)
+      : parseFloat(item.sisa_cuti) - cutiDiproses;
     
     return {
       ...item,
@@ -757,13 +776,16 @@ const openFormModalAdmin = async (userGroup) => {
       if (tahunKe === activePeriod) return true;
       
       // Periode depan (pinjam cuti tahun depan, hanya jika sudah tahun ke-1 atau lebih)
-      if (tahunKe === activePeriod + 1 && activePeriod >= 1) return true;
+      if (tahunKe === activePeriod + 1) return activePeriod >= 1 || sisaPinjamBaru(userGroup.user.id, item) > 0;
     }
     
     return false;
   }).map(item => {
     const cutiDiproses = calculatePendingCuti(userGroup.user.id, item.id);
-    const sisaEfektif = parseFloat(item.sisa_cuti) - cutiDiproses;
+    const pinjamBaru = activePeriod === 0 && parseInt(item.tahun_ke) === 1;
+    const sisaEfektif = pinjamBaru
+      ? sisaPinjamBaru(userGroup.user.id, item)
+      : parseFloat(item.sisa_cuti) - cutiDiproses;
     
     return {
       ...item,
@@ -771,7 +793,7 @@ const openFormModalAdmin = async (userGroup) => {
       sisa_efektif: sisaEfektif, // ✅ SISA SETELAH DIKURANGI PENDING
       is_current: parseInt(item.tahun_ke) === activePeriod,
       is_previous: parseInt(item.tahun_ke) < activePeriod, 
-      is_borrowable: parseInt(item.tahun_ke) === activePeriod + 1 && activePeriod >= 1
+      is_borrowable: parseInt(item.tahun_ke) === activePeriod + 1
     };
   });
   
@@ -1276,13 +1298,7 @@ const calculateWorkDays = (startDate, endDate, isHalfDay) => {
 
 
 // Filter & Pagination
-const filteredPengajuanCuti = pemakaianCutiArray.filter(cuti => {
-  const tanggalPengajuan = String(cuti.tanggal_pengajuan || '');
-  const tahunPengajuan = tanggalPengajuan.slice(0, 4);
-  const bulanPengajuan = tanggalPengajuan.slice(5, 7);
-
-  if (selectedTahunPengajuan && tahunPengajuan !== selectedTahunPengajuan) return false;
-  if (selectedBulanPengajuan && bulanPengajuan !== selectedBulanPengajuan.padStart(2, '0')) return false;
+const cocokPencarian = pemakaianCutiArray.filter(cuti => {
   if (!searchPengajuan) return true;
 
   const searchLower = searchPengajuan.toLowerCase();
@@ -1291,17 +1307,37 @@ const filteredPengajuanCuti = pemakaianCutiArray.filter(cuti => {
          cuti.alasan?.toLowerCase().includes(searchLower);
 });
 
-const tahunPengajuanList = [...new Set(
-  pemakaianCutiArray
-    .map(cuti => String(cuti.tanggal_pengajuan || '').slice(0, 4))
-    .filter(tahun => /^\d{4}$/.test(tahun))
-)].sort((a, b) => b.localeCompare(a));
+// Bulan dihitung dari tanggal cutinya (sama seperti halaman Sakit)
+const diPeriode = (cuti) => dalamPeriode(cuti.tanggal_mulai, cuti.tanggal_selesai, periodePengajuan);
+const filteredPengajuanCuti = cocokPencarian.filter(diPeriode);
+const menungguDiLuar = cocokPencarian.filter(cuti => cuti.status_final === 'diproses' && !diPeriode(cuti)).length;
 
-const totalPagesPengajuan = Math.ceil(filteredPengajuanCuti.length / itemsPerPagePengajuan);
-const paginatedPengajuanCuti = filteredPengajuanCuti.slice(
-  (currentPagePengajuan - 1) * itemsPerPagePengajuan,
-  currentPagePengajuan * itemsPerPagePengajuan
+const { baris: urutPengajuanCuti, urut, ganti } = useSortir(filteredPengajuanCuti, {
+  nama: (c) => c.user?.name,
+  tanggal: (c) => String(c.tanggal_mulai || '').slice(0, 10),
+  durasi: (c) => Number(c.jumlah_hari) || 0,
+  atasan: (c) => c.status_diketahui_atasan,
+  hrd: (c) => c.status_diketahui_hrd,
+  pimpinan: (c) => c.status_disetujui,
+});
+
+const totalPagesPengajuan = Math.ceil(urutPengajuanCuti.length / itemsPerPagePengajuan);
+// Data bisa berkurang (mis. setelah hapus): jangan tertinggal di halaman kosong
+const halamanPengajuan = Math.min(currentPagePengajuan, Math.max(totalPagesPengajuan, 1));
+const paginatedPengajuanCuti = urutPengajuanCuti.slice(
+  (halamanPengajuan - 1) * itemsPerPagePengajuan,
+  halamanPengajuan * itemsPerPagePengajuan
 );
+
+const gantiPeriodePengajuan = (periode) => {
+  setPeriodePengajuan(periode);
+  setCurrentPagePengajuan(1);
+};
+
+const sortirPengajuan = (kolom) => {
+  ganti(kolom);
+  setCurrentPagePengajuan(1);
+};
 
 const handleSearchPengajuan = (value) => {
   setSearchPengajuan(value);
@@ -1453,13 +1489,16 @@ const handlePageChangePengajuan = (page) => {
                   const aktiveCuti = userGroup.cutiList.find(item => item.tahun_ke === activePeriod);
                   const cutiData = aktiveCuti || userGroup.cutiList[userGroup.cutiList.length - 1];
                 
-                 const totalJatah = parseFloat(cutiData?.jumlah_cuti || 0);
+                 const pinjamBaru = activePeriod === 0 && !aktiveCuti && parseInt(cutiData?.tahun_ke) === 1;
+                 const totalJatah = pinjamBaru ? 0 : parseFloat(cutiData?.jumlah_cuti || 0);
                   const totalTerpakai = parseFloat(cutiData?.cuti_dipakai || 0);
                   const totalSisa = parseFloat(cutiData?.sisa_cuti || 0);
                                   
                   // ✅ HITUNG CUTI YANG SEDANG DIPROSES
                   const cutiReserved = getReservedCuti(userGroup.user.id, cutiData?.id);
-                  const sisaCuti = totalSisa - cutiReserved; // ✅ Sisa efektif setelah dikurangi reserved
+                  const sisaCuti = pinjamBaru
+                    ? sisaPinjamBaru(userGroup.user.id, cutiData)
+                    : totalSisa - cutiReserved; // ✅ Sisa efektif setelah dikurangi reserved
 
                 
                   return (
@@ -1498,7 +1537,7 @@ const handlePageChangePengajuan = (page) => {
                             </p>
                           </div>
                                       <div className="bg-green-50 rounded-lg p-3 text-center">
-              <p className="text-xs text-gray-600 mb-1">Tersedia</p>
+              <p className="text-xs text-gray-600 mb-1">{pinjamBaru ? 'Bisa Pinjam' : 'Tersedia'}</p>
               <p className="text-lg font-bold text-green-600">
                 {formatCutiNumber(sisaCuti)} hari 
               </p>
@@ -1624,49 +1663,6 @@ const handlePageChangePengajuan = (page) => {
             className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
         </div>
-        <select
-          value={selectedBulanPengajuan}
-          onChange={(e) => {
-            setSelectedBulanPengajuan(e.target.value);
-            setCurrentPagePengajuan(1);
-          }}
-          className="w-full md:w-44 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          aria-label="Filter bulan pengajuan"
-        >
-          <option value="">Semua Bulan</option>
-          {[
-            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-          ].map((bulan, index) => (
-            <option key={index + 1} value={String(index + 1)}>{bulan}</option>
-          ))}
-        </select>
-        <select
-          value={selectedTahunPengajuan}
-          onChange={(e) => {
-            setSelectedTahunPengajuan(e.target.value);
-            setCurrentPagePengajuan(1);
-          }}
-          className="w-full md:w-32 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          aria-label="Filter tahun pengajuan"
-        >
-          <option value="">Semua Tahun</option>
-          {tahunPengajuanList.map(tahun => (
-            <option key={tahun} value={tahun}>{tahun}</option>
-          ))}
-        </select>
-        {(selectedBulanPengajuan || selectedTahunPengajuan) && (
-          <button
-            onClick={() => {
-              setSelectedBulanPengajuan('');
-              setSelectedTahunPengajuan('');
-              setCurrentPagePengajuan(1);
-            }}
-            className="px-3 py-2 text-sm text-gray-600 hover:text-gray-800 whitespace-nowrap"
-          >
-            Hapus Filter
-          </button>
-        )}
         {searchPengajuan && (
           <button
             onClick={() => handleSearchPengajuan('')}
@@ -1685,7 +1681,7 @@ const handlePageChangePengajuan = (page) => {
           Tambah Pengajuan Cuti
         </button>
       </div>
-      {(searchPengajuan || selectedBulanPengajuan || selectedTahunPengajuan) && (
+      {searchPengajuan && (
         <p className="text-sm text-gray-600 mt-2">
           Ditemukan {filteredPengajuanCuti.length} pengajuan
         </p>
@@ -1693,17 +1689,29 @@ const handlePageChangePengajuan = (page) => {
     </div>
     </div>
 
+            <div className="px-6">
+              <FilterBulan periode={periodePengajuan} onChange={gantiPeriodePengajuan} />
+              {menungguDiLuar > 0 && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-yellow-200 bg-yellow-50 px-4 py-3 text-sm text-yellow-800">
+                  <span>Ada {menungguDiLuar} pengajuan berstatus "Diproses" di luar {namaPeriode(periodePengajuan)}.</span>
+                  <button type="button" onClick={() => gantiPeriodePengajuan({ ...periodePengajuan, bulan: null })} className="font-semibold underline">
+                    Tampilkan semua
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">No</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nama</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tahun Ke-</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Durasi</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status Atasan</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status HRD</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status Pimpinan</th>
+                    <ThSortir kolom="nama" urut={urut} onSortir={sortirPengajuan}>Nama</ThSortir>
+                    <ThSortir kolom="tanggal" urut={urut} onSortir={sortirPengajuan}>Tanggal Cuti</ThSortir>
+                    <ThSortir kolom="durasi" urut={urut} onSortir={sortirPengajuan}>Durasi</ThSortir>
+                    <ThSortir kolom="atasan" urut={urut} onSortir={sortirPengajuan}>Status Atasan</ThSortir>
+                    <ThSortir kolom="hrd" urut={urut} onSortir={sortirPengajuan}>Status HRD</ThSortir>
+                    <ThSortir kolom="pimpinan" urut={urut} onSortir={sortirPengajuan}>Status Pimpinan</ThSortir>
                     <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Aksi</th>
                   </tr>
                 </thead>
@@ -1712,7 +1720,7 @@ const handlePageChangePengajuan = (page) => {
                   paginatedPengajuanCuti.map((cuti, index) => (
                     <tr key={cuti.id} className="hover:bg-gray-50">
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {(currentPagePengajuan - 1) * itemsPerPagePengajuan + index + 1}
+                        {(halamanPengajuan - 1) * itemsPerPagePengajuan + index + 1}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm font-medium text-gray-900">{cuti.user?.name}</div>
@@ -1728,24 +1736,10 @@ const handlePageChangePengajuan = (page) => {
                         <div className="flex flex-col gap-2">
                           {cuti.status_diketahui_atasan ? getStatusBadge(cuti.status_diketahui_atasan) : '-'}
                           {canApproveAsAtasan(cuti) && (
-                            <div className="flex gap-1">
-                              <button
-                                onClick={() => handleApproval(cuti.id, 'atasan', 'disetujui')}
-                                className="flex items-center gap-1 px-2 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700 transition-colors"
-                                title="Setujui"
-                              >
-                                <CheckCircle className="w-3 h-3" />
-                                Setuju
-                              </button>
-                              <button
-                                onClick={() => handleApproval(cuti.id, 'atasan', 'ditolak')}
-                                className="flex items-center gap-1 px-2 py-1 bg-red-600 text-white text-xs rounded hover:bg-red-700 transition-colors"
-                                title="Tolak"
-                              >
-                                <XCircle className="w-3 h-3" />
-                                Tolak
-                              </button>
-                            </div>
+                            <TombolAcc
+                              onSetuju={() => handleApproval(cuti.id, 'atasan', 'disetujui')}
+                              onTolak={() => handleApproval(cuti.id, 'atasan', 'ditolak')}
+                            />
                           )}
                         </div>
                       </td>
@@ -1753,24 +1747,10 @@ const handlePageChangePengajuan = (page) => {
                         <div className="flex flex-col gap-2">
                           {cuti.status_diketahui_hrd ? getStatusBadge(cuti.status_diketahui_hrd) : '-'}
                           {canApproveAsHRD(cuti) && (
-                            <div className="flex gap-1">
-                              <button
-                                onClick={() => handleApproval(cuti.id, 'hrd', 'disetujui')}
-                                className="flex items-center gap-1 px-2 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700 transition-colors"
-                                title="Setujui"
-                              >
-                                <CheckCircle className="w-3 h-3" />
-                                Setuju
-                              </button>
-                              <button
-                                onClick={() => handleApproval(cuti.id, 'hrd', 'ditolak')}
-                                className="flex items-center gap-1 px-2 py-1 bg-red-600 text-white text-xs rounded hover:bg-red-700 transition-colors"
-                                title="Tolak"
-                              >
-                                <XCircle className="w-3 h-3" />
-                                Tolak
-                              </button>
-                            </div>
+                            <TombolAcc
+                              onSetuju={() => handleApproval(cuti.id, 'hrd', 'disetujui')}
+                              onTolak={() => handleApproval(cuti.id, 'hrd', 'ditolak')}
+                            />
                           )}
                         </div>
                       </td>
@@ -1778,24 +1758,10 @@ const handlePageChangePengajuan = (page) => {
                         <div className="flex flex-col gap-2">
                           {cuti.status_disetujui ? getStatusBadge(cuti.status_disetujui) : '-'}
                           {canApproveAsPimpinan(cuti) && (
-                            <div className="flex gap-1">
-                              <button
-                                onClick={() => handleApproval(cuti.id, 'pimpinan', 'disetujui')}
-                                className="flex items-center gap-1 px-2 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700 transition-colors"
-                                title="Setujui"
-                              >
-                                <CheckCircle className="w-3 h-3" />
-                                Setuju
-                              </button>
-                              <button
-                                onClick={() => handleApproval(cuti.id, 'pimpinan', 'ditolak')}
-                                className="flex items-center gap-1 px-2 py-1 bg-red-600 text-white text-xs rounded hover:bg-red-700 transition-colors"
-                                title="Tolak"
-                              >
-                                <XCircle className="w-3 h-3" />
-                                Tolak
-                              </button>
-                            </div>
+                            <TombolAcc
+                              onSetuju={() => handleApproval(cuti.id, 'pimpinan', 'disetujui')}
+                              onTolak={() => handleApproval(cuti.id, 'pimpinan', 'ditolak')}
+                            />
                           )}
                         </div>
                       </td>
@@ -1850,7 +1816,7 @@ const handlePageChangePengajuan = (page) => {
                 ) : (
                   <tr>
                     <td colSpan="8" className="px-6 py-8 text-center text-gray-500">
-                      {searchPengajuan ? 'Tidak ada hasil yang ditemukan' : 'Belum ada pengajuan cuti'}
+                      {searchPengajuan ? 'Tidak ada hasil yang ditemukan' : 'Belum ada pengajuan cuti'}{periodePengajuan.bulan === null ? '' : ` pada ${namaPeriode(periodePengajuan)}`}
                     </td>
                   </tr>
                 )}
@@ -1860,14 +1826,14 @@ const handlePageChangePengajuan = (page) => {
 {totalPagesPengajuan > 1 && (
   <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between">
     <div className="text-sm text-gray-700">
-      Menampilkan {(currentPagePengajuan - 1) * itemsPerPagePengajuan + 1} - {Math.min(currentPagePengajuan * itemsPerPagePengajuan, filteredPengajuanCuti.length)} dari {filteredPengajuanCuti.length} data
+      Menampilkan {(halamanPengajuan - 1) * itemsPerPagePengajuan + 1} - {Math.min(halamanPengajuan * itemsPerPagePengajuan, filteredPengajuanCuti.length)} dari {filteredPengajuanCuti.length} data
     </div>
     <div className="flex gap-2">
       <button
-        onClick={() => handlePageChangePengajuan(currentPagePengajuan - 1)}
-        disabled={currentPagePengajuan === 1}
+        onClick={() => handlePageChangePengajuan(halamanPengajuan - 1)}
+        disabled={halamanPengajuan === 1}
         className={`px-3 py-1 text-sm rounded ${
-          currentPagePengajuan === 1
+          halamanPengajuan === 1
             ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
             : 'bg-white text-gray-700 hover:bg-gray-50 border border-gray-300'
         }`}
@@ -1881,14 +1847,14 @@ const handlePageChangePengajuan = (page) => {
         if (
           pageNum === 1 ||
           pageNum === totalPagesPengajuan ||
-          (pageNum >= currentPagePengajuan - 1 && pageNum <= currentPagePengajuan + 1)
+          (pageNum >= halamanPengajuan - 1 && pageNum <= halamanPengajuan + 1)
         ) {
           return (
             <button
               key={pageNum}
               onClick={() => handlePageChangePengajuan(pageNum)}
               className={`px-3 py-1 text-sm rounded ${
-                currentPagePengajuan === pageNum
+                halamanPengajuan === pageNum
                   ? 'bg-blue-600 text-white'
                   : 'bg-white text-gray-700 hover:bg-gray-50 border border-gray-300'
               }`}
@@ -1897,8 +1863,8 @@ const handlePageChangePengajuan = (page) => {
             </button>
           );
         } else if (
-          pageNum === currentPagePengajuan - 2 ||
-          pageNum === currentPagePengajuan + 2
+          pageNum === halamanPengajuan - 2 ||
+          pageNum === halamanPengajuan + 2
         ) {
           return <span key={pageNum} className="px-2">...</span>;
         }
@@ -1906,10 +1872,10 @@ const handlePageChangePengajuan = (page) => {
       })}
       
       <button
-        onClick={() => handlePageChangePengajuan(currentPagePengajuan + 1)}
-        disabled={currentPagePengajuan === totalPagesPengajuan}
+        onClick={() => handlePageChangePengajuan(halamanPengajuan + 1)}
+        disabled={halamanPengajuan === totalPagesPengajuan}
         className={`px-3 py-1 text-sm rounded ${
-          currentPagePengajuan === totalPagesPengajuan
+          halamanPengajuan === totalPagesPengajuan
             ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
             : 'bg-white text-gray-700 hover:bg-gray-50 border border-gray-300'
         }`}
@@ -2380,14 +2346,18 @@ const handlePageChangePengajuan = (page) => {
             </td>
           </tr>
 
-          <tr className="border-b border-gray-200">
-            <td className="py-2 text-gray-600">Dipinjam utk tahun ke 0</td>
-            <td className="py-2 text-gray-900">: 0 hari</td>
-          </tr>
+          {activePeriod > 0 && (
+            <tr className="border-b border-gray-200">
+              <td className="py-2 text-gray-600">Dipinjam untuk tahun ke {activePeriod - 1}</td>
+              <td className="py-2 text-gray-900">: {formatCutiNumber(aktiveCuti?.dipinjam_sebelumnya || 0)} hari</td>
+            </tr>
+          )}
           <tr className="border-b border-gray-200">
             <td className="py-2 text-gray-600">Dapat dipinjam cuti tahun ke {activePeriod + 1}</td>
             <td className="py-2 text-gray-900">
-              : {formatCutiNumber(nextYearCuti?.jumlah_cuti || 0)} hari
+              : {activePeriod === 0
+                ? `${formatCutiNumber(nextYearCuti ? sisaPinjamBaru(selectedUserGroup.user.id, nextYearCuti) : 0)} hari (maks. 4 sebelum genap 1 tahun)`
+                : `${formatCutiNumber(nextYearCuti?.sisa_cuti || 0)} hari`}
             </td>
           </tr>
           <tr className="border-b border-gray-200">
@@ -3303,7 +3273,7 @@ const handlePageChangePengajuan = (page) => {
     </div>
   )}
    {loadingOverlay && (
-    <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-[60] flex items-center justify-center">
+    <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-[99999] flex items-center justify-center">
       <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
         <div className="relative">
           <div className="w-20 h-20 border-4 border-blue-200 rounded-full"></div>

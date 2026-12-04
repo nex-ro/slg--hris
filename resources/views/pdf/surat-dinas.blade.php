@@ -192,7 +192,12 @@
         $isHead = $flow->isHeadLetter($surat);
         $steps = $flow->steps($surat);
         $signer = fn ($slot) => ($steps[$slot]['nama'] ?? null) ?: '( .................... )';
-        $hrdJabatan = \App\Models\Setting::getValue('dinas_ttd_hrd_jabatan', 'Head Of IAD & HRD');
+        // Jabatan di bawah tanda tangan mengikuti data pegawai; isian Setting TTD hanya cadangan
+        $pemohonJabatan = $flow->jabatanPemohon($surat);
+        $hrdJabatan = $flow->jabatanTtd('hrd', $surat)
+            ?: \App\Models\Setting::getValue('dinas_ttd_hrd_jabatan', 'Head Of IAD & HRD');
+        $financeJabatan = $flow->jabatanTtd('finance', $surat)
+            ?: \App\Models\Setting::getValue('dinas_ttd_finance_jabatan', 'Head Of Finance, Accounting & Tax');
         $tanggalBerangkatFormatted = $surat->tanggal_berangkat ? \Carbon\Carbon::parse($surat->tanggal_berangkat)->translatedFormat('d F Y') : '-';
 
         if ($surat->keterangan_kembali === 'Selesai' || !$surat->tanggal_kembali) {
@@ -226,7 +231,7 @@
         <div class="title-container">
             <h1>Surat Perjalanan Dinas</h1>
             <div class="subtitle">Official Travel Letter</div>
-            <div class="doc-number">No. {{ $surat->nomor_surat ?: '__/SPD-HRD/HO/__/2025' }}</div>
+            <div class="doc-number">No. {{ $surat->nomor_surat ?: '__/HO-SPD/__/____' }}</div>
         </div>
 
         {{-- Form atribut --}}
@@ -368,10 +373,10 @@
                     </td>
                 </tr>
                 <tr>
-                    <td class="sig-role">User</td>
-                    <td class="sig-role">{{ $flow->atasanTitle($surat) }}</td>
+                    <td class="sig-role">{{ $pemohonJabatan }}</td>
+                    <td class="sig-role">{{ $flow->jabatanTtd('atasan', $surat) ?: $flow->atasanTitle($surat) }}</td>
                     <td class="sig-role">{{ $hrdJabatan }}</td>
-                    <td class="sig-role">{!! nl2br(e(\App\Models\Setting::getValue('dinas_ttd_finance_jabatan', "Head Of Finance,\nAccounting & Tax"))) !!}</td>
+                    <td class="sig-role">{{ $financeJabatan }}</td>
                 </tr>
             @else
                 {{-- ======== FORMAT 2 : HEAD ======== --}}
@@ -407,10 +412,10 @@
                     </td>
                 </tr>
                 <tr>
-                    <td class="sig-role">User/Head Divisi</td>
+                    <td class="sig-role">{{ $pemohonJabatan }}</td>
                     <td class="sig-role">{{ $hrdJabatan }}</td>
-                    <td class="sig-role">{!! nl2br(e(\App\Models\Setting::getValue('dinas_ttd_finance_jabatan', "Head Of Finance,\nAccounting & Tax"))) !!}</td>
-                    <td class="sig-role">Direksi</td>
+                    <td class="sig-role">{{ $financeJabatan }}</td>
+                    <td class="sig-role">{{ $flow->jabatanTtd('direksi', $surat) ?: 'Direksi' }}</td>
                 </tr>
             @endif
         </table>
@@ -425,7 +430,7 @@
             <tr>
                 <td style="width: 22mm;">Nama</td>
                 <td style="width: 4mm; text-align: center;">:</td>
-                <td>{{ ($surat->ajukan_advance && $surat->nama_rekening !== '-') ? $surat->nama_rekening : ($surat->nama_lengkap ?: '<<Nama Rekening>>') }}</td>
+                <td>{{ ($surat->ajukan_advance && $surat->nama_rekening) ? $surat->nama_rekening : '-' }}</td>
             </tr>
             <tr>
                 <td>Nama Bank</td>

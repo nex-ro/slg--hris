@@ -1,6 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import TombolAcc from '@/Components/TombolAcc';
 import { Head, usePage, router, Link } from '@inertiajs/react';
 import LayoutTemplate from '@/Layouts/LayoutTemplate';
+import FilterBulan from '@/Components/FilterBulan';
+import { dalamPeriode, namaPeriode, periodeSekarang } from '@/utils/periode';
 import {
   Plus, CheckCircle, XCircle, Search,
   FileText, Eye, X, Building2, CreditCard, Printer, Trash2,
@@ -18,9 +21,18 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
 
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [periode, setPeriode] = useState(periodeSekarang);
+  const gantiPeriode = (baru) => {
+    setPeriode(baru);
+    setCurrentPage(1);
+  };
+  // Pengajuan yang belum selesai di luar periode terpilih tidak boleh terlewat
+  const menungguDiLuar = pengajuanList.filter(
+    (item) => ['Diajukan', 'Diproses'].includes(item.status) && !dalamPeriode(item.tanggal_berangkat, item.tanggal_kembali, periode)
+  ).length;
   
-  // State Sortir Kolom (Default berdasarkan Nomor Surat secara menurun / terbaru)
-  const [sortField, setSortField] = useState('nomor_surat');
+  // State Sortir Kolom (default: pengajuan terbaru paling atas)
+  const [sortField, setSortField] = useState('created_at');
   const [sortDirection, setSortDirection] = useState('desc'); // 'asc' atau 'desc'
 
   // State Pagination
@@ -59,6 +71,12 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
       },
       onFinish: () => setSettingSaving(false),
     });
+  };
+
+  const bukaAcc = (item, action) => {
+    setAtasanModal(item);
+    setAtasanForm({ action, catatan_atasan: '' });
+    setAtasanError('');
   };
 
   // Hak ACC dihitung di server sesuai tahap yang sedang terbuka
@@ -117,7 +135,7 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
         setDetailModal(null);
       },
       onError: (err) => {
-        const msg = err?.catatan || err?.error || 'Gagal memperbarui status!';
+        const msg = err?.nomor_surat || err?.catatan || err?.error || 'Gagal memperbarui status!';
         setStatusError(msg);
         toast.error(msg);
       }
@@ -193,14 +211,17 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
         (item.nomor_surat || '').toLowerCase().includes(search.toLowerCase()) ||
         (item.keperluan || '').toLowerCase().includes(search.toLowerCase());
       const matchStatus = filterStatus === 'all' || item.status === filterStatus;
-      return matchSearch && matchStatus;
+      return matchSearch && matchStatus && dalamPeriode(item.tanggal_berangkat, item.tanggal_kembali, periode);
     });
-  }, [pengajuanList, search, filterStatus]);
+  }, [pengajuanList, search, filterStatus, periode]);
 
   // Fungsi Toggle Sortir
   const handleSort = (field) => {
-    if (sortField === field) {
-      setSortDirection(prev => (prev === 'asc' ? 'desc' : 'asc'));
+    // Klik judul kolom: naik, turun, lalu kembali ke urutan terbaru
+    if (sortField === field && sortDirection === 'desc') {
+      setSortField('created_at');
+    } else if (sortField === field) {
+      setSortDirection('desc');
     } else {
       setSortField(field);
       setSortDirection('asc');
@@ -387,6 +408,19 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
           </div>
         </div>
 
+        <div>
+          <FilterBulan periode={periode} onChange={gantiPeriode} />
+          {menungguDiLuar > 0 && (
+            <button
+              type="button"
+              onClick={() => gantiPeriode({ ...periode, bulan: null })}
+              className="w-full -mt-3 text-left text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5"
+            >
+              Ada {menungguDiLuar} pengajuan yang belum selesai di luar periode ini. <span className="font-semibold underline">Tampilkan semua</span>
+            </button>
+          )}
+        </div>
+
         {/* Tabel Riwayat Pengajuan */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
           <div className="p-5 border-b border-gray-100 flex items-center justify-between">
@@ -404,7 +438,7 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
             {paginatedList.length === 0 ? (
               <div className="py-12 px-4 text-center text-gray-400">
                 <FileText className="w-10 h-10 mx-auto mb-2 text-gray-300" />
-                <p className="font-medium text-gray-500 text-sm">Belum ada pengajuan surat dinas.</p>
+                <p className="font-medium text-gray-500 text-sm">{periode.bulan === null ? 'Belum ada pengajuan surat dinas.' : `Tidak ada pengajuan pada ${namaPeriode(periode)}.`}</p>
                 <p className="text-xs text-gray-400 mt-0.5">Klik tombol "Ajukan Dinas Baru" di atas untuk membuat pengajuan.</p>
               </div>
             ) : (
@@ -464,36 +498,17 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
                       <Eye className="w-3.5 h-3.5" /> Detail
                     </button>
 
-                    {(isHrdOrAdmin || canApproveAtasan(item) || ['Disetujui', 'Diproses'].includes(item.status)) ? (
-                      <a
-                        href={route('dinas-luar.pdf', item.id)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors"
-                      >
-                        <Printer className="w-3.5 h-3.5" /> PDF
-                      </a>
-                    ) : (
-                      <button
-                        disabled
-                        title="PDF baru dapat dicetak setelah mulai disetujui"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-gray-300 bg-gray-50 cursor-not-allowed rounded-lg"
-                      >
-                        <Printer className="w-3.5 h-3.5" /> PDF
-                      </button>
-                    )}
+                    <a
+                      href={route('dinas-luar.pdf', item.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> PDF
+                    </a>
 
                     {canApproveAtasan(item) && (
-                      <button
-                        onClick={() => {
-                          setAtasanModal(item);
-                          setAtasanForm({ action: 'Disetujui', catatan_atasan: '' });
-                          setAtasanError('');
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-colors"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" /> ACC
-                      </button>
+                      <TombolAcc onSetuju={() => bukaAcc(item, 'Disetujui')} onTolak={() => bukaAcc(item, 'Ditolak')} />
                     )}
 
                     {isHrdOrAdmin && (
@@ -502,7 +517,7 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
                           setStatusModal(item);
                           setStatusForm({
                             status: item.status === 'Diajukan' ? 'Disetujui' : item.status,
-                            nomor_surat: item.nomor_surat || '',
+                            nomor_surat: item.nomor_surat === 'Menunggu Penetapan HRD' ? '' : item.nomor_surat || '',
                             catatan: item.catatan || ''
                           });
                           setStatusError('');
@@ -603,7 +618,7 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
                   <tr>
                     <td colSpan="8" className="py-12 text-center text-gray-400">
                       <FileText className="w-12 h-12 mx-auto mb-2 text-gray-300 stroke-1" />
-                      Belum ada data pengajuan surat perjalanan dinas.
+                      {periode.bulan === null ? 'Belum ada data pengajuan surat perjalanan dinas.' : `Tidak ada pengajuan pada ${namaPeriode(periode)}.`}
                     </td>
                   </tr>
                 ) : (
@@ -649,6 +664,9 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
                         <div className="flex flex-col gap-1 items-start">
                           {getStatusBadge(item.status)}
                           {renderSteps(item)}
+                          {canApproveAtasan(item) && (
+                            <TombolAcc className="mt-2" onSetuju={() => bukaAcc(item, 'Disetujui')} onTolak={() => bukaAcc(item, 'Ditolak')} />
+                          )}
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
@@ -661,41 +679,16 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
                             <Eye className="w-4 h-4" />
                           </button>
 
-                          {/* Cetak PDF hanya jika disetujui / diproses, atau user HRD/Admin */}
-                          {(isHrdOrAdmin || canApproveAtasan(item) || ['Disetujui', 'Diproses'].includes(item.status)) ? (
-                            <a
-                              href={route('dinas-luar.pdf', item.id)}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Cetak PDF Formulir SPD"
-                              className="p-1.5 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
-                            >
-                              <Printer className="w-4 h-4" />
-                            </a>
-                          ) : (
-                            <button
-                              disabled
-                              title="PDF baru dapat dicetak setelah mulai disetujui"
-                              className="p-1.5 text-gray-300 cursor-not-allowed rounded-lg"
-                            >
-                              <Printer className="w-4 h-4" />
-                            </button>
-                          )}
-
-                          {canApproveAtasan(item) && (
-                            <button
-                              onClick={() => {
-                                setAtasanModal(item);
-                                setAtasanForm({ action: 'Disetujui', catatan_atasan: '' });
-                                setAtasanError('');
-                              }}
-                              title="Beri persetujuan"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-colors"
-                            >
-                              <UserCheck className="w-3.5 h-3.5" />
-                              <span>ACC</span>
-                            </button>
-                          )}
+                          {/* Cetak PDF tersedia sejak pengajuan dibuat */}
+                          <a
+                            href={route('dinas-luar.pdf', item.id)}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Cetak PDF Formulir SPD"
+                            className="p-1.5 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </a>
 
                           {isHrdOrAdmin && (
                             <button
@@ -703,7 +696,7 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
                                 setStatusModal(item);
                                 setStatusForm({
                                   status: item.status === 'Diajukan' ? 'Disetujui' : item.status,
-                                  nomor_surat: item.nomor_surat || '',
+                                  nomor_surat: item.nomor_surat === 'Menunggu Penetapan HRD' ? '' : item.nomor_surat || '',
                                   catatan: item.catatan || ''
                                 });
                                 setStatusError('');
@@ -934,20 +927,14 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
             </div>
 
             <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
-              {(isHrdOrAdmin || canApproveAtasan(detailModal) || ['Disetujui', 'Diproses'].includes(detailModal.status)) ? (
-                <a
-                  href={route('dinas-luar.pdf', detailModal.id)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Cetak PDF
-                </a>
-              ) : (
-                <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl font-medium">
-                  PDF baru dapat dicetak setelah mulai disetujui
-                </span>
-              )}
+              <a
+                href={route('dinas-luar.pdf', detailModal.id)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all"
+              >
+                <Printer className="w-3.5 h-3.5" /> Cetak PDF
+              </a>
               <button
                 type="button"
                 onClick={() => setDetailModal(null)}
@@ -996,10 +983,10 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
                   type="text"
                   value={statusForm.nomor_surat}
                   onChange={(e) => setStatusForm(prev => ({ ...prev, nomor_surat: e.target.value }))}
-                  placeholder="Contoh: 001/SPD-HRD/HO/XI/2026"
+                  placeholder="Contoh: 389/HO-SPD/12/2026"
                   className="w-full border border-gray-300 rounded-xl px-3.5 py-2 font-mono text-xs focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
                 />
-                <p className="text-[11px] text-gray-500 mt-1">HRD dapat memperbarui nomor surat resmi sebelum dokumen dicetak pemohon.</p>
+                <p className="text-[11px] text-gray-500 mt-1">Nomor dibuat otomatis dan bisa dikoreksi; nomor berikutnya melanjutkan angka terbesar tahun ini. Surat yang belum bernomor: biarkan kosong lalu Simpan.</p>
               </div>
 
               {/* Catatan / Alasan */}
@@ -1190,7 +1177,7 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
               </div>
               <div>
                 <label className="block font-semibold text-gray-700 mb-1">
-                  Jabatan Penandatangan HRD
+                  Jabatan HRD (cadangan jika divisi belum punya head)
                 </label>
                 <input
                   type="text"
@@ -1203,7 +1190,7 @@ export default function Pengajuan({ pengajuanList = [], ttdSettings = {}, divisi
               </div>
               <div>
                 <label className="block font-semibold text-gray-700 mb-1">
-                  Jabatan Finance (PDF SPD)
+                  Jabatan Finance (cadangan jika divisi belum punya head)
                 </label>
                 <input
                   type="text"

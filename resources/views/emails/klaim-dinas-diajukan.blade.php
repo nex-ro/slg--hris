@@ -72,8 +72,13 @@
 
         <div class="content">
             <p>
-                Halo Tim HRD,<br>
-                Terdapat pengajuan realisasi klaim biaya perjalanan dinas baru yang memerlukan verifikasi:
+                @if($untukPemohon)
+                    Halo {{ $namaPegawai }},<br>
+                    Pengajuan realisasi klaim biaya perjalanan dinas Anda sudah kami terima. Berikut ringkasannya:
+                @else
+                    Halo Tim HRD,<br>
+                    Terdapat pengajuan realisasi klaim biaya perjalanan dinas baru yang memerlukan verifikasi:
+                @endif
             </p>
 
             <table class="data-table">
@@ -102,7 +107,7 @@
                     <td>{{ $cashAdvance }}</td>
                 </tr>
                 <tr>
-                    <th>Total Sisa Kurang</th>
+                    <th>{{ $labelSisa ?? 'Total Sisa Kurang' }}</th>
                     <td><strong style="color: #2563eb;">{{ $sisaKurang }}</strong></td>
                 </tr>
                 <tr>
@@ -112,7 +117,11 @@
             </table>
 
             <p style="font-size: 13px; color: #555;">
-                Silakan buka menu <strong>Dinas Luar &gt; Claim Dinas</strong> untuk memeriksa, memverifikasi, dan mengunduh Excel/PDF klaim.
+                @if($untukPemohon)
+                    Status klaim akan dikirim ke email ini setelah diverifikasi HRD.
+                @else
+                    Silakan buka menu <strong>Dinas Luar &gt; Claim Dinas</strong> untuk memeriksa, memverifikasi, dan mengunduh Excel klaim.
+                @endif
             </p>
         </div>
 

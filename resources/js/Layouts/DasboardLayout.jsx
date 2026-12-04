@@ -7,7 +7,7 @@ import {
   List, ClipboardCheck, XCircle, FolderOpen, Calendar1, LogOutIcon, Clock, Thermometer, CalendarClock, MapPin,
   Umbrella,
   UmbrellaIcon,
-  Cpu,
+  Cpu, History,
   Package,
   Shield
 } from 'lucide-react';
@@ -30,13 +30,7 @@ const DashboardLayouts = ({ children }) => {
   const getMenuItems = () => {
     const hrdMenu = [
       { icon: LayoutDashboard, label: 'Dashboard', href: '/HRD/dashboard' },
-      {
-        icon: Users, label: 'Pegawai', href: '/pegawai',
-        subItems: [
-          { icon: List, label: 'Daftar Pegawai', href: '/pegawai/list' },
-          { icon: LogOutIcon, label: 'Resign', href: '/pegawai/resign' },
-        ]
-      },
+      { icon: Users, label: 'Pegawai', href: '/pegawai/list' },
       {
         icon: Calendar, label: 'Absensi', href: '/absensi',
         subItems: [
@@ -45,7 +39,8 @@ const DashboardLayouts = ({ children }) => {
           { icon: XCircle, label: 'Input Absensi Tidak Hadir', href: '/absensi/input-tidak-hadir' },
           { icon: Calendar1, label: 'Atur Hari Libur', href: '/holidays' },
           { icon: FolderOpen, label: 'Dokumen Absensi', href: '/absensi/dokumen' },
-          { icon: Cpu, label: 'Log Mesin (ZKAccess)', href: '/absensi/zkaccess' },
+          // Sementara hanya untuk admin
+          ...(auth?.roles?.includes('admin') ? [{ icon: Cpu, label: 'Log Mesin (ZKAccess)', href: '/absensi/zkaccess' }] : []),
         ]
       },
       {
@@ -69,6 +64,7 @@ const DashboardLayouts = ({ children }) => {
         ],
       },
       { icon: Shield, label: 'Role & Akses', href: '/roles' },
+      ...(auth?.roles?.includes('admin') ? [{ icon: History, label: 'Log Aktivitas', href: '/log-aktivitas' }] : []),
     ];
 
     const headMenu = [

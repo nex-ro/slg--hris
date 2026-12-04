@@ -1,9 +1,14 @@
 import { useState ,useEffect} from "react";
 import LayoutTemplate from "@/Layouts/LayoutTemplate";
+import TombolAcc from '@/Components/TombolAcc';
 import { Head, router, usePage } from '@inertiajs/react';
 import { Calendar, FileText,Plus, CheckCircle, XCircle, Clock, User, Mail, Check, X as XIcon, Edit2, Trash2, Upload, Eye } from "lucide-react";
 import { toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
+import FilterBulan from "@/Components/FilterBulan";
+import ThSortir from "@/Components/ThSortir";
+import useSortir from "@/utils/useSortir";
+import { dalamPeriode, namaPeriode, periodeSekarang } from "@/utils/periode";
 
 function SakitAdmin() {
 const { sakits, flash, auth } = usePage().props;
@@ -387,10 +392,23 @@ const handleDelete = (id) => {
     return new Date(dateString).toLocaleDateString('id-ID', options);
   };
 
+  const [periode, setPeriode] = useState(periodeSekarang);
+  const sakitPeriode = sakits.filter((s) => dalamPeriode(s.tanggal_mulai, s.tanggal_selesai, periode));
+  const { baris: barisSakit, urut, ganti: sortir } = useSortir(sakitPeriode, {
+    karyawan: (s) => s.user_name,
+    tanggal: (s) => String(s.tanggal_mulai),
+    durasi: (s) => new Date(s.tanggal_selesai) - new Date(s.tanggal_mulai),
+    keterangan: (s) => s.keterangan,
+    status: (s) => s.status,
+  });
+  // Pengajuan yang belum diproses di luar periode terpilih tidak boleh terlewat
+  const menungguDiLuar = sakits.filter((s) => s.status === 'Diproses').length
+    - sakitPeriode.filter((s) => s.status === 'Diproses').length;
+
   const stats = {
-    diproses: sakits.filter(s => s.status === 'Diproses').length,
-    disetujui: sakits.filter(s => s.status === 'Disetujui').length,
-    ditolak: sakits.filter(s => s.status === 'Ditolak').length
+    diproses: sakitPeriode.filter(s => s.status === 'Diproses').length,
+    disetujui: sakitPeriode.filter(s => s.status === 'Disetujui').length,
+    ditolak: sakitPeriode.filter(s => s.status === 'Ditolak').length
   };
 
   return (
@@ -425,6 +443,17 @@ const handleDelete = (id) => {
           Ajukan Izin Sakit
         </button>
       </div>
+
+          <FilterBulan periode={periode} onChange={setPeriode} />
+          {menungguDiLuar > 0 && (
+            <button
+              type="button"
+              onClick={() => setPeriode((p) => ({ ...p, bulan: null }))}
+              className="mb-4 w-full text-left text-sm text-yellow-800 bg-yellow-50 border border-yellow-200 rounded-lg px-4 py-2.5 hover:bg-yellow-100"
+            >
+              Ada {menungguDiLuar} pengajuan berstatus Diproses di luar periode ini. <span className="font-semibold underline">Tampilkan semua</span>
+            </button>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
             <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-yellow-500">
@@ -462,38 +491,28 @@ const handleDelete = (id) => {
               <table className="w-full">
                 <thead className="bg-gray-100 border-b border-gray-200">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                      Karyawan
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                      Tanggal
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                      Durasi
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                      Keterangan
-                    </th>
+                    <ThSortir kolom="karyawan" urut={urut} onSortir={sortir}>Karyawan</ThSortir>
+                    <ThSortir kolom="tanggal" urut={urut} onSortir={sortir}>Tanggal</ThSortir>
+                    <ThSortir kolom="durasi" urut={urut} onSortir={sortir}>Durasi</ThSortir>
+                    <ThSortir kolom="keterangan" urut={urut} onSortir={sortir}>Keterangan</ThSortir>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
                       Bukti
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                      Status
-                    </th>
+                    <ThSortir kolom="status" urut={urut} onSortir={sortir}>Status</ThSortir>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
                       Aksi
                     </th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {sakits.length === 0 ? (
+                  {barisSakit.length === 0 ? (
                     <tr>
                       <td colSpan="7" className="px-6 py-8 text-center text-gray-500">
-                        Belum ada data izin sakit
+                        {periode.bulan === null ? 'Belum ada data izin sakit' : `Tidak ada izin sakit pada ${namaPeriode(periode)}`}
                       </td>
                     </tr>
                   ) : (
-                    sakits.map((item) => (
+                    barisSakit.map((item) => (
                       <tr key={item.id} className="hover:bg-gray-50 transition-colors">
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="flex items-start gap-2">
@@ -546,26 +565,11 @@ const handleDelete = (id) => {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           {item.status === 'Diproses' && !milikSendiri(item) ?(
-                              <>
-                                <button
-                                  onClick={() => handleUpdateStatus(item.id, 'Disetujui')}
-                                  disabled={processing}
-                                  className={`inline-flex items-center gap-1 px-3 py-1.5 bg-green-600 text-white rounded hover:bg-green-700 transition-colors text-xs font-medium ${processing ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                  title="Setujui"
-                                >
-                                  <Check className="w-3 h-3" />
-                                  Setujui
-                                </button>
-                                <button
-                                  onClick={() => handleUpdateStatus(item.id, 'Ditolak')}
-                                  disabled={processing}
-                                  className={`inline-flex items-center gap-1 px-3 py-1.5 bg-red-600 text-white rounded hover:bg-red-700 transition-colors text-xs font-medium ${processing ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                  title="Tolak"
-                                >
-                                  <XIcon className="w-3 h-3" />
-                                  Tolak
-                                </button>
-                              </>
+                              <TombolAcc
+                                disabled={processing}
+                                onSetuju={() => handleUpdateStatus(item.id, 'Disetujui')}
+                                onTolak={() => handleUpdateStatus(item.id, 'Ditolak')}
+                              />
                             ): getStatusBadge(item.status)}
                         </td>
                       {!isHeadUser() && (
@@ -786,7 +790,7 @@ const handleDelete = (id) => {
 )}       
       </div>
       {loadingOverlay && (
-  <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+  <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-[99999] flex items-center justify-center">
     <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
       <div className="relative">
         <div className="w-20 h-20 border-4 border-blue-200 rounded-full"></div>

@@ -566,7 +566,7 @@ private function getYearlyTableData($year, $tower, $divisi)
                 $query->where('tanggal_keluar', '>', $tanggal)  // Tanggal keluar > tanggal (belum resign)
                       ->orWhereNull('tanggal_keluar');          // ATAU belum resign
             })
-            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'tanggal_keluar', 'role')
+            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'tanggal_keluar', 'role', 'perlu_absensi', 'default_tidak_makan')
             ->orderBy('tower', 'asc') 
             ->orderBy('name', 'asc') 
             ->get(); 
@@ -623,6 +623,12 @@ private function getYearlyTableData($year, $tower, $divisi)
             }
             // ELSE: tetap N/A (untuk user selain site yang tidak ada data kehadiran)
  
+            // Pegawai yang tidak perlu absensi: hari kerja tanpa catatan dihitung FP-TR
+            if (!$isHoliday && empty($attendance?->status) && ($pengganti = $user->statusTanpaAbsensi($tanggal))) {
+                $status = $pengganti;
+                $keterangan = $keterangan ?: 'Tidak perlu absensi';
+            }
+
             return [ 
                 'id' => $attendance->id ?? null, 
                 'tanggal' => $tanggal, 
@@ -640,6 +646,7 @@ private function getYearlyTableData($year, $tower, $divisi)
                     'tanggal_keluar' => $user->tanggal_keluar,
                     'tower' => $user->tower ?? 'Tanpa Tower',
                     'role' => $user->role,
+                    'default_tidak_makan' => (bool) $user->default_tidak_makan,
                 ] 
             ]; 
         }); 
@@ -716,7 +723,7 @@ public function getByUser(Request $request): JsonResponse
         $kehadiranMap = $kehadiran->keyBy('tanggal');
         
         // Format response data untuk semua tanggal
-        $formattedData = collect($allDates)->map(function ($date, $dateString) use ($kehadiranMap) {
+        $formattedData = collect($allDates)->map(function ($date, $dateString) use ($kehadiranMap, $user) {
             $attendance = $kehadiranMap->get($dateString);
             
             // Cek apakah hari Sabtu atau Minggu
@@ -750,6 +757,10 @@ public function getByUser(Request $request): JsonResponse
                 $keterangan = null;
             }
             
+            if (!$isHoliday && empty($attendance?->status) && ($pengganti = $user->statusTanpaAbsensi($dateString))) {
+                $status = $pengganti;
+            }
+
             return [ 
                 'id' => $attendance->id ?? null, 
                 'tanggal' => $dateString, 
@@ -804,7 +815,7 @@ public function getByDateAndDivisi(Request $request): JsonResponse
                 $query->where('tanggal_keluar', '>=', $tanggal)
                       ->orWhereNull('tanggal_keluar');
             })
-            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'tanggal_keluar', 'role') // ✅ TAMBAH 'role'
+            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'tanggal_keluar', 'role', 'perlu_absensi', 'default_tidak_makan') // ✅ TAMBAH 'role'
             ->orderBy('tower', 'asc') 
             ->orderBy('name', 'asc') 
             ->get(); 
@@ -862,6 +873,12 @@ public function getByDateAndDivisi(Request $request): JsonResponse
             }
             // ELSE: tetap N/A (untuk user selain site yang tidak ada data kehadiran)
  
+            // Pegawai yang tidak perlu absensi: hari kerja tanpa catatan dihitung FP-TR
+            if (!$isHoliday && empty($attendance?->status) && ($pengganti = $user->statusTanpaAbsensi($tanggal))) {
+                $status = $pengganti;
+                $keterangan = $keterangan ?: 'Tidak perlu absensi';
+            }
+
             return [ 
                 'id' => $attendance->id ?? null, 
                 'tanggal' => $tanggal, 
@@ -879,6 +896,7 @@ public function getByDateAndDivisi(Request $request): JsonResponse
                     'tanggal_keluar' => $user->tanggal_keluar,
                     'tower' => $user->tower ?? 'Tanpa Tower',
                     'role' => $user->role, // ✅ KIRIM ROLE KE FRONTEND
+                    'default_tidak_makan' => (bool) $user->default_tidak_makan,
                 ] 
             ]; 
         }); 
@@ -1031,7 +1049,7 @@ public function exportByTowerAndDivisi(Request $request)
         
         // Ambil users berdasarkan kriteria TMK dan tanggal keluar
         $users = User::where('active', true)
-            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'tanggal_keluar')
+            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'tanggal_keluar', 'perlu_absensi')
             // TMK harus sebelum atau sama dengan akhir bulan
             ->where(function($query) use ($endOfMonth) {
                 $query->whereNull('tmk')
@@ -1118,6 +1136,10 @@ public function exportByTowerAndDivisi(Request $request)
                         $jamPulang = null;
                     }
                     
+                    if ($isInUserRange && !$isHoliday && empty($attendance?->status) && ($pengganti = $user->statusTanpaAbsensi($tanggal))) {
+                        $status = $pengganti;
+                    }
+
                     $dataKehadiran[] = [
                         'id' => $attendance->id ?? null,
                         'tanggal' => $tanggal,

@@ -62,6 +62,13 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
     }
   }, [formData.jabatan, formData.pemberi_tugas_id]);
 
+  // Halaman 2 (data Cash Advance) hanya ada bila pemohon mengajukannya
+  const [halaman, setHalaman] = useState(1);
+  const bukaHalaman = (nomor) => {
+    setHalaman(nomor);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
@@ -134,6 +141,19 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
       return;
     }
 
+    if (formData.ajukan_advance) {
+      if (halaman === 1) {
+        bukaHalaman(2);
+        return;
+      }
+      const kosong = ['panjar_nominal', 'panjar_terbilang', 'nama_rekening', 'nomor_rekening', 'nama_bank']
+        .some((f) => ['', '-'].includes(String(formData[f]).trim()));
+      if (kosong) {
+        toast.warning('Lengkapi semua data Cash Advance!');
+        return;
+      }
+    }
+
     setIsSubmitting(true);
 
     router.post(route('dinas-luar.store'), {
@@ -150,6 +170,9 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
       onError: (errs) => {
         setIsSubmitting(false);
         console.error(errs);
+        // Buka halaman tempat isian yang ditolak server berada
+        const diHalaman2 = /^(panjar_|nama_rekening|nomor_rekening|nama_bank)/.test(Object.keys(errs)[0] || '');
+        bukaHalaman(diHalaman2 && formData.ajukan_advance ? 2 : 1);
         const msg = Object.values(errs)[0] || 'Gagal menyimpan pengajuan surat dinas.';
         toast.error(msg);
       }
@@ -174,6 +197,7 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
       nomor_rekening: '-',
       nama_bank: '-',
     });
+    setHalaman(1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -182,7 +206,7 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
 
       {/* Loading Overlay Menutup Halaman Saat Mengirim */}
       {isSubmitting && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-sm w-full shadow-2xl flex flex-col items-center text-center space-y-4 animate-in fade-in zoom-in-95 duration-200">
             <div className="relative">
               <div className="w-16 h-16 border-4 border-purple-200 rounded-full"></div>
@@ -250,14 +274,14 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
             <p className="bg-[#f8f9fa] p-3 rounded border border-[#e0e0e0] text-[#3c4043]">
               Karyawan yang telah mengisi surat perjalanan dinas, segera menghubungi HRD atau melalui WhatsApp{' '}
               <a
-                href="https://wa.me/6285891851186?text=Halo%20HRD%20Sawit%20Lestari%20Group,%20saya%20ingin%20meminta%20nomor%20Surat%20Perjalanan%20Dinas%20(SPD)%202025"
+                href="https://wa.me/6285891851186?text=Halo%20HRD%20Sawit%20Lestari%20Group,%20saya%20ingin%20konfirmasi%20pengajuan%20Surat%20Perjalanan%20Dinas%20(SPD)"
                 target="_blank"
                 rel="noreferrer"
                 className="font-bold text-[#1a73e8] hover:underline inline-flex items-center gap-1"
               >
                 <PhoneCall className="w-3 h-3 text-[#1e8e3e]" /> 0858-9185-1186
               </a>{' '}
-              untuk mendapatkan nomor surat dan selanjutnya dapat diajukan otorisasi ke pihak terkait.
+              untuk konfirmasi dan selanjutnya dapat diajukan otorisasi ke pihak terkait. Nomor surat dibuat otomatis.
             </p>
           </div>
 
@@ -293,7 +317,7 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
             PENGAJUAN SURAT PERJALANAN DINAS 2025
           </h2>
           <p className="text-sm text-[#202124] leading-relaxed">
-            Tanggapan Anda telah berhasil direkam. Pengajuan Anda sedang menunggu verifikasi dan penetapan nomor surat resmi dari HRD.
+            Tanggapan Anda telah berhasil direkam dan nomor surat dibuat otomatis (tercantum pada email salinan). Pengajuan Anda sedang menunggu persetujuan.
           </p>
 
           <div className="pt-4 border-t border-[#e0e0e0] space-y-2 text-xs text-[#5f6368]">
@@ -326,6 +350,7 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
         /* Form Utama */
         <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} className="space-y-3 sm:space-y-4">
 
+          {halaman === 1 && (<>
           {/* Card: Email */}
           <div className="bg-white rounded-lg border border-[#dadce0] p-6 shadow-sm space-y-3 transition-colors focus-within:border-[#673ab7]">
             <label className="block text-sm sm:text-base font-normal text-[#202124]">
@@ -553,11 +578,10 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
               Pengajuan Advance Perjalanan Dinas ( Cash Advance )
             </h2>
             <p className="text-xs sm:text-[13px] text-[#5f6368] leading-relaxed">
-              Karyawan yang mengajukan Cash Advance, untuk perjalanan dinas dapat mengisi form berikut sesuai contoh pengisian.<br />
-              Karyawan yang tidak mengajukan Cash Advance, isi jawaban dengan tanda ( <strong>-</strong> ).
+              Pilih &quot;Ya&quot; untuk mengisi data Cash Advance di halaman 2. Jika tidak, formulir bisa langsung dikirim.
             </p>
 
-            <div className="pt-3 border-t border-[#e0e0e0] flex items-center gap-6">
+            <div className="pt-3 border-t border-[#e0e0e0] flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6">
               <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-[#202124]">
                 <input
                   type="radio"
@@ -567,7 +591,7 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
                   onChange={() => handleAdvanceOptionChange('tidak')}
                   className="w-4 h-4 text-[#673ab7] focus:ring-[#673ab7] border-[#70757a]"
                 />
-                Tidak Mengajukan Cash Advance (Otomatis tanda &quot;-&quot;)
+                Tidak Mengajukan Cash Advance
               </label>
 
               <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-[#202124]">
@@ -584,6 +608,18 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
             </div>
           </div>
 
+          </>)}
+
+          {halaman === 2 && (<>
+          <div className="bg-white rounded-lg border border-[#dadce0] p-6 shadow-sm space-y-2">
+            <h2 className="text-base sm:text-lg font-medium text-[#202124]">
+              Pengajuan Advance Perjalanan Dinas ( Cash Advance )
+            </h2>
+            <p className="text-xs sm:text-[13px] text-[#5f6368] leading-relaxed">
+              Isi data berikut sesuai contoh pengisian.
+            </p>
+          </div>
+
           {/* Card: Panjar Dinas (Nominal) */}
           <div className="bg-white rounded-lg border border-[#dadce0] p-6 shadow-sm space-y-3 transition-colors focus-within:border-[#673ab7]">
             <div>
@@ -591,7 +627,7 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
                 Panjar Dinas (Nominal) <span className="text-[#d93025]">*</span>
               </label>
               <p className="text-xs text-[#5f6368] mt-1">
-                Contoh Pengisian : 1.000.000 * (jika tidak mengajukan Cash Advance, isi jawaban dengan tanda - )
+                Contoh Pengisian : 1.000.000
               </p>
             </div>
             <input
@@ -612,7 +648,7 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
                 Panjar Dinas (Terbilang) <span className="text-[#d93025]">*</span>
               </label>
               <p className="text-xs text-[#5f6368] mt-1">
-                Contoh Pengisian : Satu Juta Rupiah * (jika tidak mengajukan Cash Advance, isi jawaban dengan tanda - )
+                Contoh Pengisian : Satu Juta Rupiah
               </p>
             </div>
             <input
@@ -689,15 +725,32 @@ export default function CreatePengajuan({ atasanOptions = [], defaultAtasanId = 
             />
           </div>
 
+          </>)}
+
           {/* Action Buttons (Google Form Style) */}
           <div className="flex items-center justify-between pt-2 pb-6">
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-6 py-2 bg-[#673ab7] hover:bg-[#5b32a3] text-white text-sm font-medium rounded shadow hover:shadow-md transition-all active:scale-[0.98] disabled:opacity-50"
-            >
-              {isSubmitting ? 'Mengirim...' : 'Kirim'}
-            </button>
+            <div className="flex items-center gap-3">
+              {halaman === 2 && (
+                <button
+                  type="button"
+                  onClick={() => bukaHalaman(1)}
+                  disabled={isSubmitting}
+                  className="px-5 py-2 bg-white border border-[#dadce0] text-[#673ab7] text-sm font-medium rounded hover:bg-[#f8f9fa] transition-all disabled:opacity-50"
+                >
+                  Kembali
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="px-6 py-2 bg-[#673ab7] hover:bg-[#5b32a3] text-white text-sm font-medium rounded shadow hover:shadow-md transition-all active:scale-[0.98] disabled:opacity-50"
+              >
+                {isSubmitting ? 'Mengirim...' : formData.ajukan_advance && halaman === 1 ? 'Berikutnya' : 'Kirim'}
+              </button>
+              {formData.ajukan_advance && (
+                <span className="text-xs text-[#5f6368]">Halaman {halaman} dari 2</span>
+              )}
+            </div>
 
             <button
               type="button"

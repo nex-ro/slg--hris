@@ -27,12 +27,15 @@ class AbsensiController extends Controller
     {
         abort_unless(auth()->user()->canViewDivision($divisi), 403, 'Anda bukan head divisi ini.');
 
-            $divisiName = str_replace('-', ' ', $divisi);
-    $divisiName = ucwords($divisiName);
-        return Inertia::render('Atasan/Absensi', [
-         'divisi' => $divisiName
+        // Pakai penulisan divisi yang tersimpan (mis. "HRD", bukan "Hrd")
+        $key = \App\Models\User::divisionKey($divisi);
+        $nama = collect(auth()->user()->dashboardDivisions())
+            ->merge(\App\Models\OrgOption::names('divisi'))
+            ->first(fn ($d) => \App\Models\User::divisionKey($d) === $key)
+            ?? ucwords(str_replace('-', ' ', $divisi));
 
-        ]);
+        // Tampilan sama dengan absensi HRD, khusus satu divisi, hanya lihat dan cetak
+        return Inertia::render('Hrd/Absensi', ['divisi' => $nama]);
     }
     
 
@@ -860,7 +863,8 @@ public function printKateringPDF(Request $request)
 
         // Ambil semua users yang aktif
         $users = User::where('active', true)
-            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk')
+            ->bekerjaSejak(Carbon::create($tahun, $bulan, 1)->toDateString())
+            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'perlu_absensi', 'tanggal_keluar')
             ->where('tower', $tower)
             ->orderBy('tower', 'asc')
             ->orderBy('id', 'asc')
@@ -889,6 +893,11 @@ public function printKateringPDF(Request $request)
             // Format data untuk setiap user di tanggal ini
             $dataAbsensi = [];
             foreach ($users as $user) {
+                // Tidak ditampilkan lagi setelah tanggal keluar
+                if ($user->sudahKeluarPada($tanggal)) {
+                    continue;
+                }
+
                 $attendance = $kehadiranHariIni->get($user->id);
 
                 // Tentukan status, jam kedatangan, dan jam pulang
@@ -908,6 +917,11 @@ public function printKateringPDF(Request $request)
                     $status = 'N/A';
                     $jamKedatangan = '-';
                     $jamPulang = '-';
+                }
+
+                // Pegawai yang tidak perlu absensi: hari kerja tanpa catatan dihitung FP-TR
+                if (!$isHoliday && empty($attendance?->status) && ($pengganti = $user->statusTanpaAbsensi($tanggal))) {
+                    $status = $pengganti;
                 }
 
                 $dataAbsensi[] = [
@@ -980,7 +994,8 @@ public function printKateringPDF(Request $request)
 
             // Ambil semua users yang aktif
             $users = User::where('active', true)
-                ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk')
+                ->bekerjaSejak(Carbon::create($tahun, $bulan, 1)->toDateString())
+                ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'perlu_absensi', 'tanggal_keluar')
                 ->where('tower', $tower)
                 ->orderBy('tower', 'asc')
                 ->orderBy('id', 'asc')
@@ -1009,6 +1024,11 @@ public function printKateringPDF(Request $request)
                 // Format data untuk setiap user di tanggal ini
                 $dataAbsensi = [];
                 foreach ($users as $user) {
+                    // Tidak ditampilkan lagi setelah tanggal keluar
+                    if ($user->sudahKeluarPada($tanggal)) {
+                        continue;
+                    }
+
                     $attendance = $kehadiranHariIni->get($user->id);
 
                     // Tentukan status, jam kedatangan, dan jam pulang
@@ -1028,6 +1048,11 @@ public function printKateringPDF(Request $request)
                         $status = 'N/A';
                         $jamKedatangan = '-';
                         $jamPulang = '-';
+                    }
+
+                    // Pegawai yang tidak perlu absensi: hari kerja tanpa catatan dihitung FP-TR
+                    if (!$isHoliday && empty($attendance?->status) && ($pengganti = $user->statusTanpaAbsensi($tanggal))) {
+                        $status = $pengganti;
                     }
 
                     $dataAbsensi[] = [
@@ -1113,7 +1138,8 @@ public function printKateringPDF(Request $request)
 
             // Ambil semua users yang aktif
             $users = User::where('active', true)
-                ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk')
+                ->bekerjaSejak(Carbon::create($tahun, $bulan, 1)->toDateString())
+                ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'perlu_absensi', 'tanggal_keluar')
                 ->orderBy('divisi', 'asc')
                 ->orderBy('id', 'asc')
                 ->get();
@@ -1140,7 +1166,7 @@ public function printKateringPDF(Request $request)
                     ->keyBy('uid');
 
                 // Format data untuk setiap user di tanggal ini
-                $formattedData = $users->map(function ($user) use ($kehadiranHariIni, $tanggal, $isHoliday) {
+                $formattedData = $users->reject(fn ($user) => $user->sudahKeluarPada($tanggal))->map(function ($user) use ($kehadiranHariIni, $tanggal, $isHoliday) {
                     $attendance = $kehadiranHariIni->get($user->id);
 
                     // Tentukan status
@@ -1149,6 +1175,11 @@ public function printKateringPDF(Request $request)
                         $status = 'LK';
                     } elseif ($attendance) {
                         $status = $attendance->status;
+                    }
+
+                    // Pegawai yang tidak perlu absensi: hari kerja tanpa catatan dihitung FP-TR
+                    if (!$isHoliday && empty($attendance?->status) && ($pengganti = $user->statusTanpaAbsensi($tanggal))) {
+                        $status = $pengganti;
                     }
 
                     return [
@@ -1177,7 +1208,7 @@ public function printKateringPDF(Request $request)
                     'tanggal' => $tanggal,
                     'hari' => $carbonDate->locale('id')->dayName,
                     'is_holiday' => $isHoliday,
-                    'total_users' => $users->count(),
+                    'total_users' => $formattedData->count(),
                     'total_hadir' => $kehadiranHariIni->count(),
                     'data' => $formattedData->values()->all()
                 ];
@@ -1308,7 +1339,8 @@ public function printAbsensiCustom(Request $request)
 
         // Ambil semua users yang aktif
         $users = User::where('active', true)
-            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk')
+            ->bekerjaSejak($tanggalMulai->toDateString())
+            ->select('id', 'name', 'email', 'tower', 'divisi', 'jabatan', 'tmk', 'perlu_absensi', 'tanggal_keluar')
             ->where('tower', $tower)
             ->orderBy('tower', 'asc')
             ->orderBy('name', 'asc')
@@ -1339,6 +1371,11 @@ public function printAbsensiCustom(Request $request)
             // Format data untuk setiap user di tanggal ini
             $dataAbsensi = [];
             foreach ($users as $user) {
+                // Tidak ditampilkan lagi setelah tanggal keluar
+                if ($user->sudahKeluarPada($tanggal)) {
+                    continue;
+                }
+
                 $attendance = $kehadiranHariIni->get($user->id);
 
                 // Tentukan status, jam kedatangan, dan jam pulang
@@ -1358,6 +1395,11 @@ public function printAbsensiCustom(Request $request)
                     $status = 'N/A';
                     $jamKedatangan = '-';
                     $jamPulang = '-';
+                }
+
+                // Pegawai yang tidak perlu absensi: hari kerja tanpa catatan dihitung FP-TR
+                if (!$isHoliday && empty($attendance?->status) && ($pengganti = $user->statusTanpaAbsensi($tanggal))) {
+                    $status = $pengganti;
                 }
 
                 $dataAbsensi[] = [

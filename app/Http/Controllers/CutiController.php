@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\PemakaianCuti;
 use App\Services\CutiApproval;
+use App\Services\PeriodeCuti;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Mail\CutiDiajukan;
 use App\Mail\StatusCutiDiupdate;
@@ -22,204 +23,8 @@ class CutiController extends Controller
 {
     $user = auth()->user();
     
-    $tmk = \Carbon\Carbon::parse($user->tmk);
-    $today = \Carbon\Carbon::now();
-    
-    $diffInDays = $today->diffInDays($tmk);
-    $years = 0;
-    $months = 0;
-    $days = 0;
-    
-    // Hitung tahun penuh
-    $tempDate = $tmk->copy();
-    while ($tempDate->copy()->addYear()->lte($today)) {
-        $years++;
-        $tempDate->addYear();
-    }
-    
-    // Hitung bulan penuh setelah tahun
-    while ($tempDate->copy()->addMonth()->lte($today)) {
-        $months++;
-        $tempDate->addMonth();
-    }
-    
-    // Hitung sisa hari
-    $days = $tempDate->diffInDays($today);
-    
-    // Tentukan periode
-    if ($years < 1) {
-        $currentPeriod = 0;
-    } else {
-        $currentPeriod = $years + 1;
-    }
-    
-    // Hitung tahun anniversary
-    $currentAnniversary = $tmk->copy()->setYear($today->year);
-    if ($today->lt($currentAnniversary)) {
-        $currentAnniversary->subYear();
-    }
-    
-    // SPECIAL HANDLING untuk periode 0
-    if ($currentPeriod == 0) {
-        $periodStartDate = $tmk;
-        $periodEndDate = $tmk->copy()->addYear()->subDay();
-    } else {
-        $periodStartDate = $currentAnniversary;
-        $periodEndDate = $currentAnniversary->copy()->addYear()->subDay();
-    }
-    
-    // ✅ HANYA AMBIL DATA, TIDAK CREATE
-    $currentJatahCuti = JatahCuti::where('uid', $user->id)
-        ->where('tahun_ke', $currentPeriod)
-        ->first();
-    
-    $nextPeriod = $currentPeriod + 1;
-    $nextJatahCuti = JatahCuti::where('uid', $user->id)
-        ->where('tahun_ke', $nextPeriod)
-        ->first();
-    
-    $prevPeriod = $currentPeriod - 1;
-    $prevJatahCuti = null;
-    if ($prevPeriod > 0) {
-        $prevJatahCuti = JatahCuti::where('uid', $user->id)
-            ->where('tahun_ke', $prevPeriod)
-            ->first();
-    }
-    
-    // ✅ BUILD ARRAY HANYA DARI DATA YANG ADA
-    $jatahCutiData = [];
-    
-    // ✅ TAMBAHKAN PLACEHOLDER jika tidak ada data
-    if (!$currentJatahCuti && !$nextJatahCuti && !$prevJatahCuti) {
-        // Data kosong - kirim placeholder agar frontend tidak error
-        $jatahCutiData = [
-            [
-                'id' => null,
-                'tahun' => null,
-                'tahun_ke' => $currentPeriod,
-                'jumlah_cuti' => 0,
-                'cuti_dipakai' => 0,
-                'cuti_reserved' => 0,
-                'sisa_cuti' => 0,
-                'is_current' => true,
-                'is_borrowable' => false,
-                'periode_range' => $periodStartDate->format('d M Y') . ' - ' . $periodEndDate->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => 0,
-                'pinjam_tahun_2' => 0,
-                'cuti_bersama' => 0,
-                'is_periode_0' => $currentPeriod == 0,
-                'is_empty' => true, // ✅ Flag untuk frontend
-            ],
-            [
-                'id' => null,
-                'tahun' => null,
-                'tahun_ke' => $nextPeriod,
-                'jumlah_cuti' => 0,
-                'cuti_dipakai' => 0,
-                'sisa_cuti' => 0,
-                'cuti_reserved' => 0,
-                'is_current' => false,
-                'is_borrowable' => false,
-                'label' => $currentPeriod == 0 ? "Periode 1 (Akan Aktif Setelah 1 Tahun)" : "Periode {$nextPeriod} (Dapat Dipinjam)",
-                'periode_range' => $periodEndDate->copy()->addDay()->format('d M Y') . ' - ' . $periodEndDate->copy()->addYear()->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => 0,
-                'pinjam_tahun_2' => 0,
-                'cuti_bersama' => 0,
-                'is_periode_0' => false,
-                'is_empty' => true, // ✅ Flag untuk frontend
-            ]
-        ];
-    } else {
-        // Ada data - build seperti biasa
-        if ($currentJatahCuti) {
-            $jatahCutiData[] = [
-                'id' => $currentJatahCuti->id,
-                'tahun' => $currentJatahCuti->tahun,
-                'tahun_ke' => $currentJatahCuti->tahun_ke,
-                'jumlah_cuti' => $currentJatahCuti->jumlah_cuti,
-                'cuti_dipakai' => $currentJatahCuti->cuti_dipakai,
-                'cuti_reserved' => $currentJatahCuti->cuti_reserved ?? 0,
-                'sisa_cuti' => $currentJatahCuti->sisa_cuti,
-                'is_current' => true,
-                'is_borrowable' => false,
-                'periode_range' => $periodStartDate->format('d M Y') . ' - ' . $periodEndDate->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => $currentJatahCuti->pinjam_tahun_prev ?? 0,
-                'pinjam_tahun_2' => $currentJatahCuti->pinjam_tahun_next ?? 0,
-                'cuti_bersama' => $currentJatahCuti->cuti_bersama ?? 0,
-                'is_periode_0' => $currentPeriod == 0,
-                'is_empty' => false,
-            ];
-        }
-        
-        if ($nextJatahCuti) {
-            $jatahCutiData[] = [
-                'id' => $nextJatahCuti->id,
-                'tahun' => $nextJatahCuti->tahun,
-                'tahun_ke' => $nextJatahCuti->tahun_ke,
-                'jumlah_cuti' => $nextJatahCuti->jumlah_cuti,
-                'cuti_dipakai' => $nextJatahCuti->cuti_dipakai,
-                'sisa_cuti' => $nextJatahCuti->sisa_cuti,
-                'cuti_reserved' => $nextJatahCuti->cuti_reserved ?? 0,
-                'is_current' => false,
-                'is_borrowable' => $currentPeriod > 0,
-                'label' => $currentPeriod == 0 ? "Periode 1 (Akan Aktif Setelah 1 Tahun)" : "Periode {$nextPeriod} (Dapat Dipinjam)",
-                'periode_range' => $periodEndDate->copy()->addDay()->format('d M Y') . ' - ' . $periodEndDate->copy()->addYear()->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => $nextJatahCuti->pinjam_tahun_prev ?? 0,
-                'pinjam_tahun_2' => $nextJatahCuti->pinjam_tahun_next ?? 0,
-                'cuti_bersama' => $nextJatahCuti->cuti_bersama ?? 0,
-                'is_periode_0' => false,
-                'is_empty' => false,
-            ];
-        }
-        
-        if ($prevJatahCuti) {
-            $jatahCutiData[] = [
-                'id' => $prevJatahCuti->id,
-                'tahun' => $prevJatahCuti->tahun,
-                'tahun_ke' => $prevJatahCuti->tahun_ke,
-                'jumlah_cuti' => $prevJatahCuti->jumlah_cuti,
-                'cuti_dipakai' => $prevJatahCuti->cuti_dipakai,
-                'sisa_cuti' => $prevJatahCuti->sisa_cuti,
-                'cuti_reserved' => $prevJatahCuti->cuti_reserved ?? 0,
-                'is_current' => false,
-                'is_borrowable' => false,
-                'label' => "Periode {$prevPeriod} (Sebelumnya)",
-                'periode_range' => $periodStartDate->copy()->subYear()->format('d M Y') . ' - ' . $periodStartDate->copy()->subDay()->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => $prevJatahCuti->pinjam_tahun_prev ?? 0,
-                'pinjam_tahun_2' => $prevJatahCuti->pinjam_tahun_next ?? 0,
-                'cuti_bersama' => $prevJatahCuti->cuti_bersama ?? 0,
-                'is_periode_0' => false,
-                'is_empty' => false,
-            ];
-        }
-    }
-    
-    // ✅ Sisanya tetap sama...
+    ['jatahCuti' => $jatahCutiData, 'periodInfo' => $periodInfo] = app(PeriodeCuti::class)->ringkasan($user);
+
     $pemakaianCuti = PemakaianCuti::with([
         'user', 'jatahCuti', 'penerimaTugas',
         'diketahuiAtasanUser', 'diketahuiHrdUser', 'disetujuiUser'
@@ -275,13 +80,7 @@ class CutiController extends Controller
         'jatahCuti' => $jatahCutiData,
         'pemakaianCuti' => $pemakaianCuti,
         'paginationLinks' => $pemakaianCuti->linkCollection()->toArray(),
-        'periodInfo' => [
-            'current' => $currentPeriod,
-            'start' => $periodStartDate->format('d F Y'),
-            'end' => $periodEndDate->format('d F Y'),
-            'is_periode_0' => $currentPeriod == 0,
-            'days_until_first_year' => $currentPeriod == 0 ? max(0, 365 - $diffInDays) : 0,
-        ],
+        'periodInfo' => $periodInfo,
     ]);       
 }
 
@@ -341,10 +140,8 @@ class CutiController extends Controller
         ]);
     }
     
-    if ($jatahCuti->tahun_ke > $activePeriod && $activePeriod == 0) {
-        return back()->withErrors([
-            'error' => 'Anda masih dalam periode percobaan. Tidak dapat meminjam cuti periode masa depan.'
-        ]);
+    if (!$user->tmk && $jatahCuti->tahun_ke > 0) {
+        return back()->withErrors(['error' => 'TMK belum diisi. Hubungi HRD.']);
     }
 
     // Hitung jumlah hari
@@ -364,6 +161,10 @@ class CutiController extends Controller
         }
     }
     // ✅ PERUBAHAN UTAMA: Validasi sisa cuti (sudah termasuk reserved)
+    if ($pesan = app(PeriodeCuti::class)->tolakPinjaman($user, $jatahCuti, $jumlahHari)) {
+        return back()->withErrors(['error' => $pesan]);
+    }
+
     $sisaCutiEfektif = floatval($jatahCuti->sisa_cuti);
     if ($sisaCutiEfektif < $jumlahHari) {
         return back()->withErrors([
@@ -775,6 +576,11 @@ private function calculateActivePeriod($tmk)
 
    public function Admin(Request $request)
 {
+    // Pegawai di bawah 1 tahun: siapkan jatah tahun ke-1 agar bisa dipinjam
+    User::where('active', 1)->whereNull('tanggal_keluar')
+        ->whereDate('tmk', '>', now()->subYear()->toDateString())->get()
+        ->each(fn (User $u) => app(PeriodeCuti::class)->siapkanTahunPertama($u));
+
     // Query dasar dengan relasi - Hanya user aktif dan tanggal_keluar kosong
     $query = JatahCuti::whereHas('user', function ($q) {
         $q->where('active', 1)
@@ -810,6 +616,11 @@ private function calculateActivePeriod($tmk)
         }
         return false;
     })->values();
+
+    $jatahCutiFiltered->each(fn ($item) => $item->setAttribute(
+        'dipinjam_sebelumnya',
+        app(PeriodeCuti::class)->dipinjamSebelumnya($item, $item->user->tmk)
+    ));
 
         
 
@@ -971,10 +782,8 @@ public function storePengajuanAdmin(Request $request)
         ]);
     }
     
-    if ($jatahCuti->tahun_ke > $activePeriod && $activePeriod == 0) {
-        return back()->withErrors([
-            'error' => 'Karyawan masih dalam periode percobaan (belum 1 tahun). Tidak dapat meminjam cuti periode masa depan.'
-        ]);
+    if (!$user->tmk && $jatahCuti->tahun_ke > 0) {
+        return back()->withErrors(['error' => 'TMK karyawan belum diisi.']);
     }
 
     // Validasi approver tidak boleh sama dengan user
@@ -1013,6 +822,10 @@ public function storePengajuanAdmin(Request $request)
     }
 
     // ✅ PERUBAHAN UTAMA: Validasi sisa cuti (sudah termasuk reserved)
+    if ($pesan = app(PeriodeCuti::class)->tolakPinjaman($user, $jatahCuti, $jumlahHari)) {
+        return back()->withErrors(['error' => $pesan]);
+    }
+
     $sisaCutiEfektif = floatval($jatahCuti->sisa_cuti);
     if ($sisaCutiEfektif < $jumlahHari) {
         return back()->withErrors([
@@ -1270,8 +1083,8 @@ public function update(Request $request, $id)
         $diffInDays = $tmk->diffInDays($tahunTarget);
         $diffInYears = $diffInDays / 365.25;
         
-        $tahunKe = (int) ceil($diffInYears);
-        $tahunKe = max(1, $tahunKe);
+        // Jatah yang diberikan pada tahun tersebut (jatah pertama = tahun ke-1)
+        $tahunKe = max(1, (int) $tahun - $tmk->year);
 
         // Hitung jumlah cuti berdasarkan periode
         if ($tahunKe == 1) {
@@ -1413,209 +1226,23 @@ public function downloadPdf($id)
 public function indexHead(Request $request)
 {
     $user = auth()->user();
+
+    // Admin tidak memakai halaman persetujuan cuti: ACC dilakukan di Kelola Cuti
+    if ($user->isAdmin()) {
+        return redirect()->route('perizinan.cuti');
+    }
+
+    if (!$user->bisaMenyetujuiCuti()) {
+        return redirect('/');
+    }
+
     $filters = $request->validate([
         'bulan' => 'nullable|integer|between:1,12',
         'tahun' => 'nullable|integer|min:1900|max:2100',
     ]);
     
-    $tmk = \Carbon\Carbon::parse($user->tmk);
-    $today = \Carbon\Carbon::now();
-    
-    $diffInDays = $today->diffInDays($tmk);
-    $years = 0;
-    $months = 0;
-    $days = 0;
-    
-    // Hitung tahun penuh
-    $tempDate = $tmk->copy();
-    while ($tempDate->copy()->addYear()->lte($today)) {
-        $years++;
-        $tempDate->addYear();
-    }
-    
-    // Hitung bulan penuh setelah tahun
-    while ($tempDate->copy()->addMonth()->lte($today)) {
-        $months++;
-        $tempDate->addMonth();
-    }
-    
-    // Hitung sisa hari
-    $days = $tempDate->diffInDays($today);
-    
-    // Tentukan periode
-    if ($years < 1) {
-        $currentPeriod = 0;
-    } else {    
-        $currentPeriod = $years + 1;
-    }
-    
-    // Hitung tahun anniversary
-    $currentAnniversary = $tmk->copy()->setYear($today->year);
-    if ($today->lt($currentAnniversary)) {
-        $currentAnniversary->subYear();
-    }
-    
-    // SPECIAL HANDLING untuk periode 0
-    if ($currentPeriod == 0) {
-        $periodStartDate = $tmk;
-        $periodEndDate = $tmk->copy()->addYear()->subDay();
-    } else {
-        $periodStartDate = $currentAnniversary;
-        $periodEndDate = $currentAnniversary->copy()->addYear()->subDay();
-    }
-    
-    // ✅ HANYA AMBIL DATA, TIDAK CREATE
-    $currentJatahCuti = JatahCuti::where('uid', $user->id)
-        ->where('tahun_ke', $currentPeriod)
-        ->first();
-    
-    $nextPeriod = $currentPeriod + 1;
-    $nextJatahCuti = JatahCuti::where('uid', $user->id)
-        ->where('tahun_ke', $nextPeriod)
-        ->first();
-    
-    $prevPeriod = $currentPeriod - 1;
-    $prevJatahCuti = null;
-    if ($prevPeriod > 0) {
-        $prevJatahCuti = JatahCuti::where('uid', $user->id)
-            ->where('tahun_ke', $prevPeriod)
-            ->first();
-    }
-    
-    // ✅ BUILD ARRAY HANYA DARI DATA YANG ADA
-    $jatahCutiData = [];
-    
-    // ✅ TAMBAHKAN PLACEHOLDER jika tidak ada data
-    if (!$currentJatahCuti && !$nextJatahCuti && !$prevJatahCuti) {
-        // Data kosong - kirim placeholder agar frontend tidak error
-        $jatahCutiData = [
-            [
-                'id' => null,
-                'tahun' => null,
-                'tahun_ke' => $currentPeriod,
-                'jumlah_cuti' => 0,
-                'cuti_dipakai' => 0,
-                'cuti_reserved' => 0,
-                'sisa_cuti' => 0,
-                'is_current' => true,
-                'is_borrowable' => false,
-                'periode_range' => $periodStartDate->format('d M Y') . ' - ' . $periodEndDate->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => 0,
-                'pinjam_tahun_2' => 0,
-                'cuti_bersama' => 0,
-                'is_periode_0' => $currentPeriod == 0,
-                'is_empty' => true, // ✅ Flag untuk frontend
-            ],
-            [
-                'id' => null,
-                'tahun' => null,
-                'tahun_ke' => $nextPeriod,
-                'jumlah_cuti' => 0,
-                'cuti_dipakai' => 0,
-                'sisa_cuti' => 0,
-                'cuti_reserved' => 0,
-                'is_current' => false,
-                'is_borrowable' => false,
-                'label' => $currentPeriod == 0 ? "Periode 1 (Akan Aktif Setelah 1 Tahun)" : "Periode {$nextPeriod} (Dapat Dipinjam)",
-                'periode_range' => $periodEndDate->copy()->addDay()->format('d M Y') . ' - ' . $periodEndDate->copy()->addYear()->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => 0,
-                'pinjam_tahun_2' => 0,
-                'cuti_bersama' => 0,
-                'is_periode_0' => false,
-                'is_empty' => true, // ✅ Flag untuk frontend
-            ]
-        ];
-    } else {
-        // Ada data - build seperti biasa
-        if ($currentJatahCuti) {
-            $jatahCutiData[] = [
-                'id' => $currentJatahCuti->id,
-                'tahun' => $currentJatahCuti->tahun,
-                'tahun_ke' => $currentJatahCuti->tahun_ke,
-                'jumlah_cuti' => $currentJatahCuti->jumlah_cuti,
-                'cuti_dipakai' => $currentJatahCuti->cuti_dipakai,
-                'sisa_cuti' => $currentJatahCuti->sisa_cuti,
-                'cuti_reserved' => $currentJatahCuti->cuti_reserved ?? 0,
-                'is_current' => true,
-                'is_borrowable' => false,
-                'periode_range' => $periodStartDate->format('d M Y') . ' - ' . $periodEndDate->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => $currentJatahCuti->pinjam_tahun_prev ?? 0,
-                'pinjam_tahun_2' => $currentJatahCuti->pinjam_tahun_next ?? 0,
-                'cuti_bersama' => $currentJatahCuti->cuti_bersama ?? 0,
-                'is_periode_0' => $currentPeriod == 0,
-                'is_empty' => false,
-            ];
-        }
-        
-        if ($nextJatahCuti) {
-            $jatahCutiData[] = [
-                'id' => $nextJatahCuti->id,
-                'tahun' => $nextJatahCuti->tahun,
-                'tahun_ke' => $nextJatahCuti->tahun_ke,
-                'jumlah_cuti' => $nextJatahCuti->jumlah_cuti,
-                'cuti_dipakai' => $nextJatahCuti->cuti_dipakai,
-                'sisa_cuti' => $nextJatahCuti->sisa_cuti,
-                'cuti_reserved' => $nextJatahCuti->cuti_reserved ?? 0,
-                'is_current' => false,
-                'is_borrowable' => $currentPeriod > 0,
-                'label' => $currentPeriod == 0 ? "Periode 1 (Akan Aktif Setelah 1 Tahun)" : "Periode {$nextPeriod} (Dapat Dipinjam)",
-                'periode_range' => $periodEndDate->copy()->addDay()->format('d M Y') . ' - ' . $periodEndDate->copy()->addYear()->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => $nextJatahCuti->pinjam_tahun_prev ?? 0,
-                'pinjam_tahun_2' => $nextJatahCuti->pinjam_tahun_next ?? 0,
-                'cuti_bersama' => $nextJatahCuti->cuti_bersama ?? 0,
-                'is_periode_0' => false,
-                'is_empty' => false,
-            ];
-        }
-        
-        if ($prevJatahCuti) {
-            $jatahCutiData[] = [
-                'id' => $prevJatahCuti->id,
-                'tahun' => $prevJatahCuti->tahun,
-                'tahun_ke' => $prevJatahCuti->tahun_ke,
-                'jumlah_cuti' => $prevJatahCuti->jumlah_cuti,
-                'cuti_dipakai' => $prevJatahCuti->cuti_dipakai,
-                'sisa_cuti' => $prevJatahCuti->sisa_cuti,
-                'cuti_reserved' => $prevJatahCuti->cuti_reserved ?? 0,
-                'cuti_bersama' => $prevJatahCuti->cuti_bersama ?? 0,
-                'is_current' => false,
-                'is_borrowable' => false,
-                'label' => "Periode {$prevPeriod} (Sebelumnya)",
-                'periode_range' => $periodStartDate->copy()->subYear()->format('d M Y') . ' - ' . $periodStartDate->copy()->subDay()->format('d M Y'),
-                'tmk' => $user->tmk,
-                'masa_kerja_tahun' => $years,
-                'masa_kerja_bulan' => $months,
-                'masa_kerja_hari' => $days,
-                'total_hari_kerja' => $diffInDays,
-                'pinjam_tahun_0' => $prevJatahCuti->pinjam_tahun_prev ?? 0,
-                'pinjam_tahun_2' => $prevJatahCuti->pinjam_tahun_next ?? 0,
-                'cuti_bersama' => $prevJatahCuti->cuti_bersama ?? 0,
-                'is_periode_0' => false,
-                'is_empty' => false,
-            ];
-        }
-    }
-    
+    ['jatahCuti' => $jatahCutiData, 'periodInfo' => $periodInfo] = app(PeriodeCuti::class)->ringkasan($user);
+
     // ✅ QUERY 1: Pengajuan Cuti User Sendiri (Tab "Cuti Saya")
     $cutiSayaQuery = PemakaianCuti::with([
         'user', 'jatahCuti', 'penerimaTugas',
@@ -1778,13 +1405,7 @@ public function indexHead(Request $request)
             'bulan' => $filters['bulan'] ?? '',
             'tahun' => $filters['tahun'] ?? '',
         ],
-        'periodInfo' => [
-            'current' => $currentPeriod,
-            'start' => $periodStartDate->format('d F Y'),
-            'end' => $periodEndDate->format('d F Y'),
-            'is_periode_0' => $currentPeriod == 0,
-            'days_until_first_year' => $currentPeriod == 0 ? max(0, 365 - $diffInDays) : 0,
-        ],
+        'periodInfo' => $periodInfo,
     ]);
 }
 
@@ -1820,16 +1441,12 @@ public function storeManualCuti(Request $request)
             'type' => gettype($cutiSetengahHari)
         ]);
 
-        // Handle file upload
-        $filePath = null;
-        if ($request->hasFile('file_cuti')) {
-            $file = $request->file('file_cuti');
-            $fileName = time() . '_' . $file->getClientOriginalName();
-            $filePath = $file->storeAs('cuti_files', $fileName, 'public');
-        }
-
         // ✅ HITUNG JUMLAH HARI (exclude weekend)
         $tanggalMulai = \Carbon\Carbon::parse($validated['tanggal_mulai']);
+        // Cuti setengah hari selalu satu tanggal
+        if ($cutiSetengahHari) {
+            $validated['tanggal_selesai'] = $validated['tanggal_mulai'];
+        }
         $tanggalSelesai = \Carbon\Carbon::parse($validated['tanggal_selesai']);
         
         if ($cutiSetengahHari) {
@@ -1854,12 +1471,42 @@ public function storeManualCuti(Request $request)
             'jumlah_hari' => $jumlahHari
         ]);
 
-        // Cek sisa cuti
+        if ($jumlahHari <= 0) {
+            return back()->withErrors(['error' => 'Tidak ada hari kerja pada tanggal yang dipilih']);
+        }
+
         $jatahCuti = JatahCuti::findOrFail($validated['jatah_cuti_id']);
-        if ($validated['status_final'] === 'disetujui') {
-            if ($jatahCuti->sisa_cuti < $jumlahHari) {
-                return back()->withErrors(['error' => 'Sisa cuti tidak mencukupi']);
+        if ((int) $jatahCuti->uid !== (int) $validated['uid']) {
+            return back()->withErrors(['error' => 'Jatah cuti tidak valid untuk karyawan ini']);
+        }
+
+        // Status ditolak hanya dicatat; status lain memakai kuota sehingga harus lolos pemeriksaan
+        if ($validated['status_final'] !== 'ditolak') {
+            if ((float) $jatahCuti->sisa_cuti < $jumlahHari) {
+                return back()->withErrors(['error' => 'Sisa cuti tidak mencukupi. Sisa tersedia: ' . (float) $jatahCuti->sisa_cuti . ' hari']);
             }
+
+            if ($pesan = app(PeriodeCuti::class)->tolakPinjaman(User::findOrFail($validated['uid']), $jatahCuti, $jumlahHari)) {
+                return back()->withErrors(['error' => $pesan]);
+            }
+
+            $bentrok = PemakaianCuti::where('uid', $validated['uid'])
+                ->where('status_final', '!=', 'ditolak')
+                ->whereDate('tanggal_mulai', '<=', $tanggalSelesai->toDateString())
+                ->whereDate('tanggal_selesai', '>=', $tanggalMulai->toDateString())
+                ->exists();
+
+            if ($bentrok) {
+                return back()->withErrors(['error' => 'Tanggal yang dipilih bentrok dengan pengajuan cuti lainnya']);
+            }
+        }
+
+        // Handle file upload
+        $filePath = null;
+        if ($request->hasFile('file_cuti')) {
+            $file = $request->file('file_cuti');
+            $fileName = time() . '_' . $file->getClientOriginalName();
+            $filePath = $file->storeAs('cuti_files', $fileName, 'public');
         }
 
         // Create pemakaian cuti
@@ -1883,6 +1530,13 @@ public function storeManualCuti(Request $request)
             'jumlah_hari' => $pemakaianCuti->jumlah_hari,
             'cuti_setengah_hari' => $pemakaianCuti->cuti_setengah_hari
         ]);
+
+        // Diproses: kuota dipesan dulu, sama seperti pengajuan biasa
+        if ($validated['status_final'] === 'diproses') {
+            $jatahCuti->cuti_reserved = floatval($jatahCuti->cuti_reserved) + $jumlahHari;
+            $jatahCuti->sisa_cuti = floatval($jatahCuti->sisa_cuti) - $jumlahHari;
+            $jatahCuti->save();
+        }
 
         // Jika disetujui, update jatah cuti dan kehadiran
         if ($validated['status_final'] === 'disetujui') {
@@ -1980,6 +1634,11 @@ public function updateStatusDirect(Request $request, $id)
         return back()->withErrors(['error' => 'Anda tidak memiliki hak untuk mengubah status ini']);
     }
 
+    if ($pemakaianCuti->status_final === 'ditolak' && $validated['status_final'] === 'disetujui'
+        && ($pesan = app(PeriodeCuti::class)->tolakPinjaman($pemakaianCuti->user, $pemakaianCuti->jatahCuti, (float) $pemakaianCuti->jumlah_hari))) {
+        return back()->withErrors(['error' => $pesan]);
+    }
+
     \DB::beginTransaction();
     try {
         $statusSebelumnya = $pemakaianCuti->status_final;
@@ -2007,8 +1666,24 @@ public function updateStatusDirect(Request $request, $id)
         
         $pemakaianCuti->save();
         
-        // Jika status berubah menjadi DISETUJUI, kurangi jatah cuti
-        if ($statusSebelumnya !== 'disetujui' && $validated['status_final'] === 'disetujui') {
+        // Pengajuan yang masih diproses sudah memesan kuota: pindahkan, jangan dipotong lagi
+        if ($statusSebelumnya === 'diproses') {
+            $jatah = $pemakaianCuti->jatahCuti;
+            $hari = floatval($pemakaianCuti->jumlah_hari);
+            $jatah->cuti_reserved = max(0, floatval($jatah->cuti_reserved) - $hari);
+
+            if ($validated['status_final'] === 'disetujui') {
+                $jatah->cuti_dipakai = floatval($jatah->cuti_dipakai) + $hari;
+                $jatah->save();
+                $this->updateKehadiranForCuti($pemakaianCuti);
+            } else {
+                $jatah->sisa_cuti = floatval($jatah->sisa_cuti) + $hari;
+                $jatah->save();
+            }
+        }
+
+        // Dari ditolak menjadi DISETUJUI: kurangi jatah cuti
+        if ($statusSebelumnya === 'ditolak' && $validated['status_final'] === 'disetujui') {
             $jatahCutiDipakai = $pemakaianCuti->jatahCuti;
             $pemakaiCuti = $jatahCutiDipakai->user;
             
@@ -2086,7 +1761,7 @@ public function updateStatusDirect(Request $request, $id)
             
             // Hapus kehadiran cuti
             \App\Models\Kehadiran::where('uid', $pemakaianCuti->uid)
-                ->whereBetween('tanggal', [$pemakaianCuti->tanggal_mulai, $pemakaianCuti->tanggal_selesai])
+                ->whereBetween('tanggal', [$pemakaianCuti->tanggal_mulai->toDateString(), $pemakaianCuti->tanggal_selesai->toDateString()])
                 ->whereIn('status', ['C1', 'C2'])
                 ->delete();
             

@@ -1,10 +1,32 @@
   import { useState, useEffect } from 'react';
+import TombolAcc from '@/Components/TombolAcc';
   import {Plus, Calendar, Clock, User, FileText, Filter, CheckCircle, XCircle, Search, Check, X, Edit, Trash2, Eye, RefreshCw, Printer } from 'lucide-react';
   import LayoutTemplate from '@/Layouts/LayoutTemplate';
   import { usePage, router, Head } from '@inertiajs/react'; // Tambahkan router
   import { toast } from 'react-toastify';
 import { confirmToast } from '../../../utils/dialog';
   import 'react-toastify/dist/ReactToastify.css';
+  import FilterBulan from '@/Components/FilterBulan';
+  import ThSortir from '@/Components/ThSortir';
+  import useSortir from '@/utils/useSortir';
+  import { dalamPeriode, namaPeriode, periodeSekarang } from '@/utils/periode';
+
+  // Keterangan siapa yang meng-ACC / menolak pada satu tahap persetujuan
+  function KeteranganAcc({ status, orang, menunggu }) {
+    if (!status) {
+      return <p className="text-xs text-gray-500">{menunggu}</p>;
+    }
+
+    const ditolak = status === 'Ditolak';
+
+    return (
+      <div className="text-xs">
+        <p className="text-gray-500">{ditolak ? 'Ditolak oleh' : 'Di-ACC oleh'}</p>
+        <p className={`font-semibold ${ditolak ? 'text-red-700' : 'text-gray-900'}`}>{orang?.name || '-'}</p>
+        {orang?.jabatan && <p className="text-gray-500">{orang.jabatan}</p>}
+      </div>
+    );
+  }
 
   function KeluarKantor() {
     const [perizinans, setPerizinans] = useState([]);
@@ -54,6 +76,31 @@ import { confirmToast } from '../../../utils/dialog';
       type: '',
       tanggal: ''
     });
+
+    const [periode, setPeriode] = useState(periodeSekarang);
+    // Filter tanggal tertentu lebih khusus daripada filter bulan
+    const dataPeriode = filteredData.filter((item) => filters.tanggal
+      ? String(item.tanggal).slice(0, 10) === filters.tanggal
+      : dalamPeriode(item.tanggal, item.tanggal, periode));
+    const menungguDiLuar = filters.tanggal
+      ? 0
+      : filteredData.filter((item) => item.status === 'Diajukan' && !dalamPeriode(item.tanggal, item.tanggal, periode)).length;
+    const { baris: tampil, urut, ganti } = useSortir(dataPeriode, {
+      karyawan: (i) => i.user?.name,
+      tipe: (i) => i.type_perizinan,
+      tanggal: (i) => `${String(i.tanggal).slice(0, 10)} ${i.jam_keluar || ''}`,
+      waktu: (i) => i.jam_keluar,
+      diketahui: (i) => i.diketahui_oleh?.name,
+      hrd: (i) => i.disetujui_oleh?.name,
+      status: (i) => i.status,
+    });
+
+    // Memilih bulan membatalkan filter tanggal tertentu
+    const gantiPeriode = (baru) => {
+      setPeriode(baru);
+      if (filters.tanggal) setFilters((lama) => ({ ...lama, tanggal: '' }));
+    };
+
   const showToast = (message, type) => {
     const options = {
       position: "top-right",
@@ -851,61 +898,6 @@ const getSelectedHeadName = () => {
     </select>
   </div>
 
-  {/* Tanggal */}
-  <div>
-    <label className="block text-sm font-medium text-gray-700 mb-2">
-      Tanggal <span className="text-red-500">*</span>
-    </label>
-    <input
-      type="date"
-      value={formData.tanggal}
-      onChange={(e) => handleFormChange('tanggal', e.target.value)}
-      className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none ${
-        formErrors.tanggal ? 'border-red-500' : 'border-gray-300'
-      }`}
-    />
-    {formErrors.tanggal && (
-      <p className="mt-1 text-sm text-red-600">{formErrors.tanggal}</p>
-    )}
-  </div>
-
-  {/* Jam Keluar & Kembali - SEKARANG SELALU TAMPIL */}
-  <div className="grid grid-cols-2 gap-4">
-    <div>
-      <label className="block text-sm font-medium text-gray-700 mb-2">
-        Jam Keluar <span className="text-red-500">*</span>
-      </label>
-      <input
-        type="time"
-        value={formData.jam_keluar}
-        onChange={(e) => handleFormChange('jam_keluar', e.target.value)}
-        className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none ${
-          formErrors.jam_keluar ? 'border-red-500' : 'border-gray-300'
-        }`}
-      />
-      {formErrors.jam_keluar && (
-        <p className="mt-1 text-sm text-red-600">{formErrors.jam_keluar}</p>
-      )}
-    </div>
-    <div>
-      <label className="block text-sm font-medium text-gray-700 mb-2">
-        Jam Kembali <span className="text-red-500">*</span>
-      </label>
-      <input
-        type="time"
-        value={formData.jam_kembali}
-        onChange={(e) => handleFormChange('jam_kembali', e.target.value)}
-        className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none ${
-          formErrors.jam_kembali ? 'border-red-500' : 'border-gray-300'
-        }`}
-      />
-      {formErrors.jam_kembali && (
-        <p className="mt-1 text-sm text-red-600">{formErrors.jam_kembali}</p>
-      )}
-    </div>
-  </div>
-
-
                     {/* Filter Tanggal */}
                     <div className="flex-1 min-w-0">
                       <label className="block text-xs font-medium text-gray-700 mb-1.5">
@@ -969,6 +961,17 @@ const getSelectedHeadName = () => {
             </div>
           </div>
 
+    <FilterBulan periode={periode} onChange={gantiPeriode} />
+
+          {menungguDiLuar > 0 && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-yellow-200 bg-yellow-50 px-4 py-3 text-sm text-yellow-800">
+              <span>Ada {menungguDiLuar} pengajuan berstatus "Diajukan" di luar {namaPeriode(periode)}.</span>
+              <button type="button" onClick={() => gantiPeriode({ ...periode, bulan: null })} className="font-semibold underline">
+                Tampilkan semua
+              </button>
+            </div>
+          )}
+
     {/* Table */}
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
             {loading ? (
@@ -981,41 +984,27 @@ const getSelectedHeadName = () => {
                 <table className="w-full">
                   <thead className="bg-gray-50 border-b border-gray-200">
                     <tr>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Karyawan
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Tipe Izin
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Tanggal
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Waktu
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Diketahui Oleh
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Diterima Oleh
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Status
-                      </th>
+                      <ThSortir kolom="karyawan" urut={urut} onSortir={ganti}>Karyawan</ThSortir>
+                      <ThSortir kolom="tipe" urut={urut} onSortir={ganti}>Tipe Izin</ThSortir>
+                      <ThSortir kolom="tanggal" urut={urut} onSortir={ganti}>Tanggal</ThSortir>
+                      <ThSortir kolom="waktu" urut={urut} onSortir={ganti}>Waktu</ThSortir>
+                      <ThSortir kolom="diketahui" urut={urut} onSortir={ganti}>Diketahui Oleh</ThSortir>
+                      <ThSortir kolom="hrd" urut={urut} onSortir={ganti}>Di-ACC HRD</ThSortir>
+                      <ThSortir kolom="status" urut={urut} onSortir={ganti}>Status</ThSortir>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Aksi
                       </th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
-                    {filteredData.length === 0 ? (
+                    {tampil.length === 0 ? (
                       <tr>
                         <td colSpan="8" className="px-6 py-8 text-center text-gray-500">
-                          Tidak ada data perizinan
+                          Tidak ada data perizinan{filters.tanggal || periode.bulan === null ? '' : ` pada ${namaPeriode(periode)}`}
                         </td>
                       </tr>
                     ) : (
-                      filteredData.map((item) => (
+                      tampil.map((item) => (
                         <tr key={item.id} className="hover:bg-gray-50">
                           {/* Karyawan */}
                           <td className="px-6 py-4">
@@ -1060,27 +1049,20 @@ const getSelectedHeadName = () => {
       <div className="mt-2">
         {getStatusDisplay(item.status_diketahui)}
       </div>
+
+      <KeteranganAcc
+        status={item.status_diketahui}
+        orang={item.diketahui_oleh}
+        menunggu={`Menunggu ${item.diketahui_oleh?.name || 'atasan'}`}
+      />
       
       {/* Tombol Approve untuk Target User - BARU */}
       {canApproveAsTarget(item) && (
-        <div className="flex items-center gap-2 mt-2 pt-2 border-t border-gray-100">
-          <button
-            onClick={() => handleApprove(item)}
-            className="px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 rounded-md transition-colors flex items-center gap-1"
-            title="Terima"
-          >
-            <Check className="w-3.5 h-3.5" />
-            Terima
-          </button>
-          <button
-            onClick={() => handleReject(item)}
-            className="px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors flex items-center gap-1"
-            title="Tolak"
-          >
-            <X className="w-3.5 h-3.5" />
-            Tolak
-          </button>
-        </div>
+        <TombolAcc
+          className="mt-2 pt-2 border-t border-gray-100"
+          onSetuju={() => handleApprove(item)}
+          onTolak={() => handleReject(item)}
+        />
       )}
       
     </div>
@@ -1094,31 +1076,24 @@ const getSelectedHeadName = () => {
                               <div>
                                 {getStatusDisplay(item.status_disetujui)}
                               </div>
+
+                              <KeteranganAcc
+                                status={item.status_disetujui}
+                                orang={item.disetujui_oleh}
+                                menunggu={item.status_diketahui === 'Ditolak' ? 'Tidak diproses (ditolak atasan)' : 'Belum di-ACC HRD'}
+                              />
                               
                               {/* Tombol Approve untuk HRD - BARU */}
                               {canApproveAsHRD(item) && (
-                                <div className="flex items-center gap-2 mt-2 pt-2 border-t border-gray-100">
-                                  <button
-                                    onClick={() => handleApprove(item)}
-                                    className="px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-700 rounded-md transition-colors flex items-center gap-1"
-                                    title="Setujui"
-                                  >
-                                    <Check className="w-3.5 h-3.5" />
-                                    Setujui
-                                  </button>
-                                  <button
-                                    onClick={() => handleReject(item)}
-                                    className="px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors flex items-center gap-1"
-                                    title="Tolak"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                    Tolak
-                                  </button>
-                                </div>
+                                <TombolAcc
+          className="mt-2 pt-2 border-t border-gray-100"
+          onSetuju={() => handleApprove(item)}
+          onTolak={() => handleReject(item)}
+        />
                               )}
                                   {hasHrdRole && 
       item.status_disetujui === null && 
-      item.status_diketahui !== 'Disetujui' && (
+      !item.status_diketahui && (
         <div className="mt-2 pt-2 border-t border-gray-100">
           <p className="text-xs text-amber-600 flex items-center gap-1">
             <Clock className="w-3.5 h-3.5" />
@@ -1233,25 +1208,32 @@ const getSelectedHeadName = () => {
                     </p>
                   </div>
                     
-                  {/* Diketahui Oleh - UBAH: Hanya nama, tanpa status */}
+                  {/* Tahap 1: atasan */}
                   <div>
-                    <label className="text-sm font-medium text-gray-500">Diketahui Oleh</label>
-                    <p className="mt-1 text-gray-900">{selectedPerizinan?.diketahui_oleh?.name || "-"}</p>
-                    <p className="text-xs text-gray-500">{selectedPerizinan?.diketahui_oleh?.jabatan || ""}</p>
-                  </div>
-                    
-                  {/* Status HRD - UBAH */}
-                  <div>
-                    <label className="text-sm font-medium text-gray-500">Status HRD</label>
-                    <div className="mt-1">
-                      {getStatusDisplay(selectedPerizinan.status_disetujui)}
+                    <label className="text-sm font-medium text-gray-500">Diketahui Oleh (Atasan)</label>
+                    <div className="mt-1 space-y-1">
+                      {getStatusDisplay(selectedPerizinan.status_diketahui)}
+                      <KeteranganAcc
+                        status={selectedPerizinan.status_diketahui}
+                        orang={selectedPerizinan.diketahui_oleh}
+                        menunggu={`Menunggu ${selectedPerizinan.diketahui_oleh?.name || 'atasan'}`}
+                      />
                     </div>
                   </div>
-                    
+
+                  {/* Tahap 2: HRD */}
                   <div>
-                    <label className="text-sm font-medium text-gray-500">Disetujui Oleh</label>
-                    <p className="mt-1 text-gray-900">{selectedPerizinan?.disetujui_oleh?.name || "Belum disetujui"}</p>
+                    <label className="text-sm font-medium text-gray-500">Persetujuan HRD</label>
+                    <div className="mt-1 space-y-1">
+                      {getStatusDisplay(selectedPerizinan.status_disetujui)}
+                      <KeteranganAcc
+                        status={selectedPerizinan.status_disetujui}
+                        orang={selectedPerizinan.disetujui_oleh}
+                        menunggu={selectedPerizinan.status_diketahui === 'Ditolak' ? 'Tidak diproses (ditolak atasan)' : 'Belum di-ACC HRD'}
+                      />
+                    </div>
                   </div>
+
                   <div>
                     
                     <label className="text-sm font-medium text-gray-500">Status Keseluruhan</label>
@@ -1722,7 +1704,7 @@ const getSelectedHeadName = () => {
   </div>
       </div>
       {loadingOverlay && (
-    <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+    <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-[99999] flex items-center justify-center">
       <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
         <div className="relative">
           <div className="w-20 h-20 border-4 border-blue-200 rounded-full"></div>

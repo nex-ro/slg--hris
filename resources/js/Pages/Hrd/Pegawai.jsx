@@ -1,7 +1,7 @@
   import { useState, useEffect, useMemo } from 'react';
   import { Head, router, Link, usePage } from '@inertiajs/react';
   import LayoutTemplate from "@/Layouts/LayoutTemplate";
-  import RoleDropdown from "@/Components/RoleDropdown";
+
   import { ToastContainer } from 'react-toastify';
   import {
     Pencil,
@@ -113,11 +113,11 @@ useEffect(() => {
     const [formData, setFormData] = useState({
     id: '',  // ✅ TAMBAHKAN INI
     name: '',
+    username: '',
     email: '',
     password: '',
     password_confirmation: '',
     role: 'pegawai',
-    extra_roles: [],
     positions: [],
     primary_is_head: false,
     primary_is_manager: false,
@@ -129,6 +129,9 @@ useEffect(() => {
     jabatan: '',
     tower: '',
     keterangan: '',
+    default_tidak_makan: false,
+    perlu_absensi: true,
+    terima_email: true,
     ttd: null
   });
     const [roleOptions, setRoleOptions] = useState([]);
@@ -136,10 +139,8 @@ useEffect(() => {
     const [divisiOptions, setDivisiOptions] = useState([]);
     const [jabatanOptions, setJabatanOptions] = useState([]);
 
-    const selectedRoles = [...new Set([(formData.role || '').toLowerCase(), ...formData.extra_roles])].filter(Boolean);
-
     // Eksekutif tidak perlu mengisi data kerja
-    const isExecutive = selectedRoles.includes('eksekutif');
+    const isExecutive = (formData.role || '').toLowerCase() === 'eksekutif';
     const formTabs = [
       { key: 'akun', label: 'Akun' },
       { key: 'jabatan', label: 'Role & Jabatan' },
@@ -149,33 +150,10 @@ useEffect(() => {
 
     // Tab tempat field yang ditolak server berada
     const tabForField = (field = '') => {
-      if (/^(role|extra_roles|positions|jabatan|divisi|primary_is_)/.test(field)) return 'jabatan';
+      if (/^(role|positions|jabatan|divisi|primary_is_)/.test(field)) return 'jabatan';
       if (/^(tmk|tanggal_keluar|tower)/.test(field)) return isExecutive ? 'akun' : 'kerja';
-      if (/^(ttd|keterangan)/.test(field)) return 'lainnya';
+      if (/^(ttd|keterangan|default_tidak_makan|perlu_absensi|terima_email)/.test(field)) return 'lainnya';
       return 'akun';
-    };
-
-    const toggleRole = (name) => {
-      const next = selectedRoles.includes(name)
-        ? selectedRoles.filter((r) => r !== name)
-        : [...selectedRoles, name];
-
-      if (next.length === 0) {
-        toast.warning('Pilih minimal satu role.');
-        return;
-      }
-
-      // Role utama dipertahankan selama masih dipilih, kalau tidak diambil dari urutan prioritas
-      const current = (formData.role || '').toLowerCase();
-      const primary = next.includes(current)
-        ? formData.role
-        : ['admin', 'hrd', 'eksekutif', 'it', 'head', 'atasan', 'site', 'pegawai'].find((r) => next.includes(r)) || next[0];
-
-      setFormData((prev) => ({
-        ...prev,
-        role: primary,
-        extra_roles: next.filter((r) => r !== primary.toLowerCase()),
-      }));
     };
 
     // Nilai lama yang belum ada di daftar tetap tampil agar tidak hilang saat diedit
@@ -385,11 +363,11 @@ useEffect(() => {
       setFormData({
         id: '',  
         name: '',
+        username: '',
         email: '',
         password: '',
         password_confirmation: '',
         role: 'pegawai',
-        extra_roles: [],
         positions: [],
         primary_is_head: false,
         primary_is_manager: false,
@@ -401,6 +379,9 @@ useEffect(() => {
         jabatan: '',
         tower: '',
         keterangan: '',
+        default_tidak_makan: false,
+        perlu_absensi: true,
+        terima_email: true,
         ttd: null
       });
       setTtdPreview(null);
@@ -420,14 +401,18 @@ useEffect(() => {
       setFormData({
         id: user.id,
         name: user.name,
+        username: user.username || '',
         email: user.email,
         password: '',
         password_confirmation: '',
         role: user.role,
-        primary_is_head: Boolean(user.primary_is_head ?? ['head', 'atasan'].includes((user.role || '').toLowerCase())),
+        // Data lama: status head bisa berasal dari role, termasuk role tambahan yang akan dilepas
+        primary_is_head: Boolean(user.primary_is_head ?? (
+          ['head', 'atasan'].includes((user.role || '').toLowerCase())
+          || ((user.extra_roles || []).some((r) => ['head', 'atasan'].includes(r)) && !(user.positions || []).some((p) => p.is_head))
+        )),
         primary_is_manager: Boolean(user.primary_is_manager),
         primary_is_spv: Boolean(user.primary_is_spv),
-        extra_roles: user.extra_roles || [],
         positions: (user.positions || []).map(({ jabatan, divisi, is_head, is_manager, is_spv }) => ({
           jabatan, divisi, is_head: Boolean(is_head), is_manager: Boolean(is_manager), is_spv: Boolean(is_spv),
         })),
@@ -438,6 +423,9 @@ useEffect(() => {
         jabatan: user.jabatan || '',
         tower: user.tower || '',
         keterangan: user.keterangan || '',
+        default_tidak_makan: Boolean(user.default_tidak_makan),
+        perlu_absensi: Boolean(user.perlu_absensi ?? true),
+        terima_email: Boolean(user.terima_email ?? true),
         ttd: null
       });
       setTtdPreview(user.ttd ? `/storage/ttd/${user.ttd}` : null);
@@ -479,13 +467,13 @@ useEffect(() => {
       Object.entries(formData).forEach(([key, value]) => {
         if (key === 'ttd' && value) {
           submitData.append('ttd', value);
-        } else if (key === 'active') {
-          submitData.append('active', value ? '1' : '0');
-        } else if (key === 'tanggal_keluar') {
+        } else if (['active', 'default_tidak_makan', 'perlu_absensi', 'terima_email'].includes(key)) {
+          submitData.append(key, value ? '1' : '0');
+        } else if (key === 'tanggal_keluar' || key === 'username') {
           submitData.append(key, value || '');
         } else if (key.startsWith('primary_is_')) {
           submitData.append(key, value ? '1' : '0');
-        } else if (key === 'extra_roles' || key === 'positions') {
+        } else if (key === 'positions') {
           // Selalu dikirim (termasuk daftar kosong) supaya bisa dihapus
           submitData.append(key, JSON.stringify(value));
         } else if (key === 'password_confirmation' && !formData.password) {
@@ -673,7 +661,7 @@ useEffect(() => {
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
                   <input
                     type="text"
-                    placeholder="Cari nama atau email..."
+                    placeholder="Cari nama, username, atau email..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -768,7 +756,10 @@ useEffect(() => {
                               {user.name}
                             </h3>
                           </div>
-                          <p className="text-xs text-gray-500 truncate mt-0.5">
+                          <p className="text-xs text-gray-700 truncate mt-0.5">
+                            Username: <span className="font-medium">{user.username || '-'}</span>
+                          </p>
+                          <p className="text-xs text-gray-500 truncate">
                             {user.email || '-'}
                           </p>
                         </div>
@@ -904,6 +895,7 @@ useEffect(() => {
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{user.id}</td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm font-medium text-gray-900">{user.name}</div>
+                        <div className="text-sm text-gray-700">Username: <span className="font-medium">{user.username || '-'}</span></div>
                         <div className="text-sm text-gray-500">{user.email}</div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
@@ -1104,6 +1096,19 @@ useEffect(() => {
                         <input type="text" name="name" value={formData.name} onChange={handleChange} required className={inputClass} />
                       </div>
                       <div className="sm:col-span-2">
+                        <label className={labelClass}>Username (untuk login)</label>
+                        <input
+                          type="text"
+                          name="username"
+                          value={formData.username}
+                          onChange={handleChange}
+                          maxLength={100}
+                          autoComplete="off"
+                          placeholder={formData.name ? `Kosongkan = ${formData.name}` : 'Kosongkan = sama dengan nama'}
+                          className={inputClass}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
                         <label className={labelClass}>
                           Email <span className="text-red-500">*</span>
                         </label>
@@ -1181,13 +1186,24 @@ useEffect(() => {
                         <label className={labelClass}>
                           Role <span className="text-red-500">*</span>
                         </label>
-                        <RoleDropdown
-                          options={withCurrent(roleOptions, (formData.role || '').toLowerCase())}
-                          selected={selectedRoles}
-                          primary={(formData.role || '').toLowerCase()}
-                          onToggle={toggleRole}
-                        />
-                        <p className={hintClass}>Bisa memilih lebih dari satu role.{isExecutive && ' Eksekutif tidak perlu mengisi data kerja.'}</p>
+                        <select
+                          name="role"
+                          required
+                          value={(formData.role || '').toLowerCase()}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, role: e.target.value }))}
+                          className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg capitalize focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <option value="">-- Pilih Role --</option>
+                          {withCurrent(roleOptions, (formData.role || '').toLowerCase()).map((r) => (
+                            <option key={r} value={r}>{r === 'hrd' ? 'HRD' : r === 'it' ? 'IT' : r}</option>
+                          ))}
+                        </select>
+                        <p className={hintClass}>Satu pegawai satu role. Head, Manager, dan SPV diatur lewat centang di bawah.{isExecutive && ' Eksekutif tidak perlu mengisi data kerja.'}</p>
+                        {isEditing && currentUser?.extra_roles?.length > 0 && (
+                          <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                            Pegawai ini masih punya role tambahan: <strong>{currentUser.extra_roles.join(', ')}</strong>. Saat disimpan, hanya role yang dipilih di atas yang dipakai.
+                          </p>
+                        )}
                       </div>
                     </FormSection>
 
@@ -1303,11 +1319,32 @@ useEffect(() => {
 
                     <div data-tab="lainnya" hidden={formTab !== 'lainnya'}>
                     <FormSection title="Lainnya">
-                      <div>
+                      <div className="sm:col-span-2 space-y-3">
+                        {[
+                          ['perlu_absensi', 'Perlu absensi', 'Jika tidak dicentang, hari kerja tanpa catatan absensi otomatis menjadi FP-TR.'],
+                          ['terima_email', 'Terima email', 'Jika tidak dicentang, notifikasi izin, cuti, sakit, dan keterlambatan tidak dikirim. Email dinas luar, klaim, undangan, dan reset password tetap dikirim.'],
+                          ['default_tidak_makan', 'Default tidak makan', 'Saat print katering tidak tercentang, tetapi tetap tampil dan bisa dipilih.'],
+                        ].map(([key, label, hint]) => (
+                          <label key={key} className="flex items-start gap-3 p-3 border border-gray-200 rounded-lg cursor-pointer hover:bg-gray-50">
+                            <input
+                              type="checkbox"
+                              name={key}
+                              checked={Boolean(formData[key])}
+                              onChange={(e) => setFormData((prev) => ({ ...prev, [key]: e.target.checked }))}
+                              className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                            />
+                            <span>
+                              <span className="block text-sm font-medium text-gray-800">{label}</span>
+                              <span className="block text-xs text-gray-500">{hint}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      <div className="sm:col-span-2">
                         <label className={labelClass}>Keterangan</label>
                         <textarea name="keterangan" value={formData.keterangan} onChange={handleChange} rows={5} className={inputClass} />
                       </div>
-                      <div>
+                      <div className="sm:col-span-2">
                         <span className={labelClass}>Tanda Tangan Digital</span>
                         {ttdPreview ? (
                           <div className="relative">

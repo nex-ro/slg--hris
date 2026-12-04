@@ -33,6 +33,12 @@ class DinasApproval
         'direksi' => ['direksi', 'direktur', 'director'],
     ];
 
+    // Jika ada beberapa divisi finance, yang memuat kata ini didahulukan,
+    // mis. "Tax, Finance, & Accounting" sebelum "Finance Controller & Trading"
+    private const PREFERRED = [
+        'finance' => ['accounting', 'akuntansi', 'tax', 'pajak'],
+    ];
+
     private ?Collection $users = null;
 
     private array $divisions = [];
@@ -49,7 +55,11 @@ class DinasApproval
             $matches = collect(OrgOption::names('divisi'))
                 ->filter(fn ($name) => \Illuminate\Support\Str::contains(strtolower($name), self::KEYWORDS[$slot]))
                 // Nama yang persis sama dengan kata kunci didahulukan, mis. "HRD" sebelum "Admin HRD"
-                ->sortBy(fn ($name) => in_array(strtolower(trim($name)), self::KEYWORDS[$slot], true) ? 0 : 1)
+                ->sortBy(fn ($name) => match (true) {
+                    in_array(strtolower(trim($name)), self::KEYWORDS[$slot], true) => 0,
+                    \Illuminate\Support\Str::contains(strtolower($name), self::PREFERRED[$slot] ?? []) => 1,
+                    default => 2,
+                })
                 ->values();
 
             $this->divisions[$slot] = collect([$configured])->merge($matches)->filter()
@@ -216,6 +226,90 @@ class DinasApproval
         }
 
         return $rows->contains(fn ($row) => (bool) $row[2]) ? self::SPV : 0;
+    }
+
+    // Isian jabatan yang hanya berupa tingkatan; dilengkapi nama divisinya
+    private const JABATAN_UMUM = ['', 'head', 'atasan', 'manager', 'spv', 'supervisor', 'staff', 'staf', 'pegawai', 'karyawan'];
+
+    /** Jabatan yang ditulis di bawah tanda tangan pemohon pada PDF. */
+    public function jabatanPemohon(SuratDinas $surat): string
+    {
+        $requester = $surat->uid ? $surat->user : null;
+
+        if (!$requester) {
+            return trim((string) $surat->jabatan) ?: 'User';
+        }
+
+        $divisi = $requester->isHeadOf($requester->divisi)
+            ? $requester->divisi
+            : ($requester->headDivisions()[0] ?? $requester->divisi);
+
+        return $this->satuJabatan($requester, $divisi) ?: (trim((string) $surat->jabatan) ?: 'User');
+    }
+
+    /**
+     * Jabatan penandatangan sebuah tahap, diambil dari data pegawainya. Bila ia punya beberapa
+     * jabatan, hanya satu yang ditulis: yang sesuai dengan divisi tahap tersebut.
+     * Null jika penandatangannya tidak diketahui.
+     */
+    public function jabatanTtd(string $slot, SuratDinas $surat): ?string
+    {
+        $decision = $this->decisions($surat)->get($slot);
+
+        if ($decision) {
+            $signer = $decision['user_id'] ? User::with(['roles', 'positions'])->find($decision['user_id']) : null;
+            if (!$signer) {
+                return $decision['jabatan'] ?: null;
+            }
+        } elseif (!($signer = $this->signerFor($slot, $surat))) {
+            return null;
+        }
+
+        if ($slot !== 'atasan') {
+            return $this->satuJabatan($signer, $this->divisionFor($slot), $slot);
+        }
+
+        $requester = $surat->uid ? $surat->user : null;
+        $divisi = ($requester ? $this->atasanOptions($requester)->firstWhere('id', $signer->id)['divisi'] ?? null : null)
+            ?? $signer->headDivisions()[0] ?? $signer->divisi;
+
+        return $this->satuJabatan($signer, $divisi, $slot);
+    }
+
+    private function satuJabatan(User $user, ?string $divisi, ?string $slot = null): ?string
+    {
+        $row = $this->pilihBaris($user, User::divisionKey($divisi), self::PREFERRED[$slot] ?? []);
+        [$jabatan, $d] = [trim((string) $row[0]), trim((string) $row[1])];
+
+        if (!in_array(strtolower($jabatan), self::JABATAN_UMUM, true)) {
+            return $jabatan;
+        }
+
+        if ($slot === 'direksi') {
+            return 'Direktur';
+        }
+
+        $peran = match (true) {
+            $user->isHeadOf($d) => 'Head Of',
+            $this->levelIn($user, $d) === self::MANAGER => 'Manager',
+            $this->levelIn($user, $d) === self::SPV => 'SPV',
+            default => $jabatan,
+        };
+
+        return trim("{$peran} {$d}") ?: null;
+    }
+
+    /** @return array{0: ?string, 1: ?string} [jabatan, divisi] */
+    private function pilihBaris(User $user, string $divisiKey, array $preferred): array
+    {
+        $rows = collect([[$user->jabatan, $user->divisi]])
+            ->merge($user->positions->map(fn ($p) => [$p->jabatan, $p->divisi]));
+
+        $cocok = $rows->filter(fn ($r) => User::divisionKey($r[1]) === $divisiKey);
+        $calon = $cocok->isNotEmpty() ? $cocok : $rows;
+
+        return $calon->first(fn ($r) => \Illuminate\Support\Str::contains(strtolower((string) $r[0]), $preferred))
+            ?? $calon->first();
     }
 
     /** Sebutan penandatangan tahap atasan, mis. "Head IT", "Manager IT", atau "SPV HRD". */

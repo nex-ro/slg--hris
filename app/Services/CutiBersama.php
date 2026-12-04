@@ -39,12 +39,7 @@ class CutiBersama
                 continue;
             }
 
-            // Penomoran periode sama dengan halaman cuti: 0 sebelum genap 1 tahun, lalu tahun penuh + 1
-            $tahunPenuh = 0;
-            while ($tmk->copy()->addYears($tahunPenuh + 1)->lte($tanggal)) {
-                $tahunPenuh++;
-            }
-            $periode = $tahunPenuh < 1 ? 0 : $tahunPenuh + 1;
+            $periode = PeriodeCuti::tahunPenuh($tmk, $tanggal);
 
             $jatah = JatahCuti::where('uid', $user->id)->where('tahun_ke', $periode)->lockForUpdate()->first();
             $depan = !$jatah || (float) $jatah->sisa_cuti < 1;
@@ -54,7 +49,7 @@ class CutiBersama
                     ?? JatahCuti::create([
                         'uid' => $user->id,
                         'tahun_ke' => $periode + 1,
-                        'tahun' => $tanggal->year + 1,
+                        'tahun' => $periode === 0 ? $tmk->copy()->addYear()->addDay()->year : $tanggal->year + 1,
                         'jumlah_cuti' => self::JATAH_BARU,
                         'cuti_dipakai' => 0,
                         'sisa_cuti' => self::JATAH_BARU,

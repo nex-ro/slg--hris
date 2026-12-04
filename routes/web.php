@@ -10,7 +10,6 @@ use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Illuminate\Http\Request;
-use App\Http\Controllers\ResignController;
 use App\Http\Controllers\PegawaiController;
 use App\Models\Resign;
 use App\Http\Controllers\SakitController;
@@ -22,8 +21,16 @@ use App\Http\Controllers\InventarisController;
 use App\Http\Controllers\RolePermissionController;
 use App\Http\Controllers\OrgOptionController;
 use App\Http\Controllers\CompanyController;
+use App\Http\Controllers\ActivityLogController;
 
 
+
+// Token keamanan terbaru; juga menjaga sesi tetap hidup selama halaman terbuka (mencegah error 419)
+Route::get('/csrf-token', function () {
+    return response()
+        ->json(['token' => csrf_token(), 'user' => auth()->id()])
+        ->header('Cache-Control', 'no-store, private');
+})->name('csrf-token');
 
 Route::get('/tes', function () {
     return Inertia::render('tes', []);
@@ -114,13 +121,16 @@ Route::middleware('hrd')->group(function () {
     Route::get('/absensi/input-tidak-hadir', [AbsensiController::class, 'inputTidak'])->name('absensi.tidak');
     Route::post('/hrd/absen/input-tidak', [AbsensiController::class, 'storeInputTidak'])->name('hrd.absen.input-tidak.store');
     Route::get('/absensi/dokumen', [AbsensiController::class, 'dokumen'])->name('hrd.absen.dokument');
-    Route::get('/absensi/zkaccess', [ZkAccessController::class, 'index'])->name('absensi.zkaccess');
-    Route::get('/hrd/zkaccess', [ZkAccessController::class, 'index'])->name('hrd.zkaccess');
-    Route::get('/absensi/zkaccess/logs', [ZkAccessController::class, 'getLogs'])->name('absensi.zkaccess.logs');
-    Route::get('/absensi/zkaccess/test', [ZkAccessController::class, 'testConnection'])->name('absensi.zkaccess.test');
-    Route::post('/absensi/zkaccess/sync', [ZkAccessController::class, 'sync'])->name('absensi.zkaccess.sync');
-    Route::post('/absensi/zkaccess/sync-two-days', [ZkAccessController::class, 'syncTwoDays'])->name('absensi.zkaccess.sync-two-days');
-    Route::post('/absensi/zkaccess/clear-logs', [ZkAccessController::class, 'clearLogs'])->name('absensi.zkaccess.clear-logs');
+    // Log mesin absensi: sementara hanya admin
+    Route::middleware('admin')->group(function () {
+        Route::get('/absensi/zkaccess', [ZkAccessController::class, 'index'])->name('absensi.zkaccess');
+        Route::get('/hrd/zkaccess', [ZkAccessController::class, 'index'])->name('hrd.zkaccess');
+        Route::get('/absensi/zkaccess/logs', [ZkAccessController::class, 'getLogs'])->name('absensi.zkaccess.logs');
+        Route::get('/absensi/zkaccess/test', [ZkAccessController::class, 'testConnection'])->name('absensi.zkaccess.test');
+        Route::post('/absensi/zkaccess/sync', [ZkAccessController::class, 'sync'])->name('absensi.zkaccess.sync');
+        Route::post('/absensi/zkaccess/sync-two-days', [ZkAccessController::class, 'syncTwoDays'])->name('absensi.zkaccess.sync-two-days');
+        Route::post('/absensi/zkaccess/clear-logs', [ZkAccessController::class, 'clearLogs'])->name('absensi.zkaccess.clear-logs');
+    });
     Route::post('/print-absensi', [AbsensiController::class, 'printAbsensi'])->name('print.absensi');
     Route::post('/print-absensi-pdf', [AbsensiController::class, 'printAbsensiPDF'])->name('print.absensiPDF');
 
@@ -145,11 +155,8 @@ Route::middleware('hrd')->group(function () {
 
     Route::post('/holidays/delete-by-date', [HolidayController::class, 'destroyByDate'])->name('holidays.destroyByDate');
 
-    Route::get('/pegawai/resign', [ResignController::class, 'index'])->name('Resign.index');
-    Route::get('/pegawai/resign', [ResignController::class, 'index'])->name('Resign.index');
-    Route::post('/resign', [ResignController::class, 'store'])->name('Resign.store');
-    Route::put('/resign/{id}/status', [ResignController::class, 'updateStatus'])->name('Resign.updateStatus');
-    Route::delete('/resign/{id}', [ResignController::class, 'destroy'])->name('Resign.destroy');
+    // Halaman Resign dihilangkan; tautan lama diarahkan ke daftar pegawai (ada tab Pegawai Resign)
+    Route::redirect('/pegawai/resign', '/pegawai/list');
 
     Route::get('/perizinan/sakit', [SakitController::class, 'admin'])->middleware(['auth', 'verified'])->name('sakit.admin');
     Route::put('/admin/sakit/{id}/status', [SakitController::class, 'updateStatus'])->name('sakit.updateStatus');
@@ -191,11 +198,15 @@ Route::middleware('head')->group(function () {
     Route::get('/HEAD/dashboard', [HrdController::class, 'head'])->middleware(['auth', 'verified'])->name('head.dashboard');
     Route::get('/absensi/list/{divisi}', [AbsensiController::class, 'absensiHead'])->name('absensi.head');
     Route::get('/kehadiran/divisi', [HrdController::class, 'getByDateAndDivisi']);
+    // Cetak absensi divisi: hanya menyusun data yang sedang tampil di layar head
+    Route::post('/head/print-absensi', [AbsensiController::class, 'printAbsensi'])->name('head.print.absensi');
+    Route::post('/head/print-absensi-pdf', [AbsensiController::class, 'printAbsensiPDF'])->name('head.print.absensiPDF');
     Route::get('/pegawai/{divisi}', [UserController::class, 'pegawaiHead'])->name('pegawai.head');
-    Route::get('/head/cuti', [CutiController::class, 'indexHead'])->name('cuti.head');
 });
 
 Route::middleware('auth')->group(function () {
+    // Izin cuti penyetuju (Head, SPV, Manager, atau yang ditunjuk): controller memeriksa haknya
+    Route::get('/head/cuti', [CutiController::class, 'indexHead'])->name('cuti.head');
     // Persetujuan cuti: controller memastikan hanya penyetuju yang ditunjuk
     Route::post('/hrd/cuti/approval', [CutiController::class, 'approval'])->name('hrd.cuti.approval');
     Route::get('/api/holidays', [UserController::class, 'holiday']);
@@ -229,7 +240,6 @@ Route::middleware('auth')->group(function () {
     Route::put('/dinas-luar/claim/{id}/status', [DinasLuarController::class, 'updateStatusKlaim'])->name('dinas-luar.claim.update-status');
     Route::delete('/dinas-luar/claim/{id}', [DinasLuarController::class, 'destroyKlaim'])->name('dinas-luar.claim.destroy');
     Route::get('/dinas-luar/claim/{id}/excel', [DinasLuarController::class, 'downloadKlaimExcel'])->name('dinas-luar.claim.excel');
-    Route::get('/dinas-luar/claim/{id}/pdf', [DinasLuarController::class, 'downloadKlaimPdf'])->name('dinas-luar.claim.pdf');
     Route::get('/dinas-luar/claim/{id}/nota', [DinasLuarController::class, 'downloadNotaPdf'])->name('dinas-luar.claim.nota');
 
     // Inventaris (Khusus Eksekutif & IT)
@@ -254,6 +264,9 @@ Route::middleware('auth')->group(function () {
     Route::post('/roles/sync-users', [RolePermissionController::class, 'syncExistingUsers'])->name('roles.sync-users');
 
 });
+
+// Log aktivitas user: khusus admin
+Route::get('/log-aktivitas', [ActivityLogController::class, 'index'])->middleware(['auth', 'admin'])->name('log-aktivitas');
 
 require __DIR__.'/auth.php';
 Route::fallback(function () {

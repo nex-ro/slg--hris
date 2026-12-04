@@ -221,15 +221,19 @@ const SearchableSelect = ({
   );
 };
   const MAX_PINJAM_HARI = 4;
+  // Pegawai di bawah 1 tahun: server mengirim sisa dari batas 4 hari
+  const batasPinjam = (jatah) => jatah?.batas_pinjam ?? MAX_PINJAM_HARI;
 
   const [errors, setErrors] = useState({});
 
 const openFormModal = () => {
   // Cari periode aktif
   const periodeAktif = jatahCuti.find(j => j.is_current === true);
+  // Pegawai di bawah 1 tahun belum punya jatah berjalan: langsung arahkan ke jatah pinjaman
+  const pinjaman = jatahCuti.find(j => j.is_borrowable && j.batas_pinjam > 0);
   
   setFormData({
-    jatah_cuti_id: periodeAktif ? periodeAktif.id : '',
+    jatah_cuti_id: periodeAktif?.id || pinjaman?.id || '',
     tanggal_mulai: '',
     tanggal_selesai: '',
     cuti_setengah_hari: false,
@@ -328,13 +332,13 @@ const formatHari = (hari) => {
   // Validasi pinjaman periode depan
   const selectedJatah = jatahCuti.find(j => j.id === parseInt(formData.jatah_cuti_id));
   if (selectedJatah && !selectedJatah.is_current && selectedJatah.is_borrowable) {
-    if (workDays > MAX_PINJAM_HARI) {
-      toast.error(`Maksimal peminjaman cuti dari periode depan adalah ${MAX_PINJAM_HARI} hari`, {
+    if (workDays > batasPinjam(selectedJatah)) {
+      toast.error(`Maksimal peminjaman cuti dari periode depan adalah ${batasPinjam(selectedJatah)} hari`, {
         position: "top-right",
         autoClose: 3000,
       });
       setErrors({
-        error: `Maksimal peminjaman cuti dari periode depan adalah ${MAX_PINJAM_HARI} hari`
+        error: `Maksimal peminjaman cuti dari periode depan adalah ${batasPinjam(selectedJatah)} hari`
       });
       return;
     }
@@ -509,7 +513,7 @@ const formatHari = (hari) => {
          <tbody className="divide-y divide-gray-200">
   <tr>
     <td className="py-2 text-sm text-gray-700 w-1/3">Tahun ke</td>
-    <td className="py-2 text-sm text-gray-900 font-medium">: {jatahCuti[0].tahun_ke || '1'}</td>
+    <td className="py-2 text-sm text-gray-900 font-medium">: {jatahCuti[0].tahun_ke ?? '1'}</td>
   </tr>
   
   <tr>
@@ -547,16 +551,18 @@ const formatHari = (hari) => {
     </td>
   </tr>
   
-  <tr>
-    <td className="py-2 text-sm text-gray-700">Dipinjam utk tahun ke {Math.max(jatahCuti[0].tahun_ke - 1, 0)}</td>
-    <td className="py-2 text-sm text-gray-900 font-medium">: {formatHari(jatahCuti[0].pinjam_tahun_0) || '0'} hari</td>
-  </tr>
+  {Number(jatahCuti[0].tahun_ke) > 0 && (
+    <tr>
+      <td className="py-2 text-sm text-gray-700">Dipinjam untuk tahun ke {Number(jatahCuti[0].tahun_ke) - 1}</td>
+      <td className="py-2 text-sm text-gray-900 font-medium">: {formatHari(jatahCuti[0].dipinjam_sebelumnya) || '0'} hari</td>
+    </tr>
+  )}
   
   <tr>
     <td className="py-2 text-sm text-gray-700">Dapat dipinjam cuti tahun ke {Number(jatahCuti[0].tahun_ke) + 1}
 </td>
     <td className="py-2 text-sm text-gray-900 font-medium">
-      : {formatHari(jatahCuti[1]?.sisa_cuti || 0)} hari
+      : {formatHari(jatahCuti[1]?.batas_pinjam ?? jatahCuti[1]?.sisa_cuti ?? 0)} hari
     </td>
   </tr>
   
@@ -821,10 +827,12 @@ const formatHari = (hari) => {
           </option>
         ))}
       {jatahCuti
-        .filter(j => j.sisa_cuti > 0 && !j.is_current && j.is_borrowable)
+        .filter(j => j.sisa_cuti > 0 && !j.is_current && j.is_borrowable && batasPinjam(j) > 0)
         .map((jatah) => (
           <option key={jatah.id} value={jatah.id}>
-            {jatah.label} - Sisa: {formatHari(jatah.sisa_cuti)} hari (Pinjam dari periode depan)
+            {jatah.batas_pinjam != null
+              ? `${jatah.label} - bisa dipinjam ${formatHari(jatah.batas_pinjam)} hari`
+              : `${jatah.label} - Sisa: ${formatHari(jatah.sisa_cuti)} hari (Pinjam dari periode depan)`}
           </option>
         ))}
     </select>
@@ -907,12 +915,12 @@ const formatHari = (hari) => {
                     </div>
                     {selectedJatah && (
                       <div className="mt-2 text-sm text-blue-700">
-                        Sisa cuti setelah pengajuan: {(selectedJatah.sisa_cuti - workDays).toFixed(1)} hari
+                        {selectedJatah.batas_pinjam != null ? 'Sisa batas pinjam' : 'Sisa cuti'} setelah pengajuan: {((selectedJatah.batas_pinjam ?? selectedJatah.sisa_cuti) - workDays).toFixed(1)} hari
                       </div>
                     )}
                     {selectedJatah && !selectedJatah.is_current && selectedJatah.is_borrowable && (
                       <div className="mt-2 text-sm text-amber-700 font-medium">
-                        ⚠️ Meminjam dari periode depan (Max: {MAX_PINJAM_HARI} hari)
+                        ⚠️ Meminjam dari periode depan (Max: {batasPinjam(selectedJatah)} hari)
                       </div>
                     )}
                   </div>
@@ -1065,7 +1073,7 @@ const formatHari = (hari) => {
                     disabled={
                       processing || 
                       (selectedJatah && workDays > selectedJatah.sisa_cuti) ||
-                      (selectedJatah && !selectedJatah.is_current && selectedJatah.is_borrowable && workDays > MAX_PINJAM_HARI)
+                      (selectedJatah && !selectedJatah.is_current && selectedJatah.is_borrowable && workDays > batasPinjam(selectedJatah))
                     }
                     className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                   >
@@ -1085,10 +1093,11 @@ const formatHari = (hari) => {
       <AlertCircle className="w-5 h-5 text-yellow-600 mt-0.5" />
       <div>
         <p className="text-sm font-semibold text-yellow-900">
-          Masa Percobaan - Belum Mendapat Jatah Cuti
+          Belum 1 Tahun - Belum Mendapat Jatah Cuti
         </p>
         <p className="text-sm text-yellow-700 mt-1">
-          Belum 1 tahun . Jatah cuti 12 hari akan aktif setelah Anda bekerja selama 1 tahun penuh.
+          Jatah 12 hari aktif setelah 1 tahun kerja. Sebelum itu Anda bisa meminjam dari jatah tahun ke-1,
+          maksimal 4 hari termasuk cuti bersama (sisa pinjaman: {formatHari(jatahCuti[1]?.batas_pinjam ?? 0)} hari).
         </p>
       </div>
     </div>
@@ -1278,7 +1287,7 @@ const formatHari = (hari) => {
         )}
       </div>
       {loadingOverlay && (
-  <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+  <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-[99999] flex items-center justify-center">
     <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
       <div className="relative">
         <div className="w-20 h-20 border-4 border-blue-200 rounded-full"></div>

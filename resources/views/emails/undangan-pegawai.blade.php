@@ -87,13 +87,14 @@
 
             <div class="info-box">
                 <strong>Detail Akun Anda:</strong><br>
+                &bull; Username (untuk login): <strong>{{ $usernamePegawai }}</strong><br>
                 &bull; Email: <strong>{{ $emailPegawai }}</strong><br>
                 &bull; Divisi: <strong>{{ $divisi }}</strong><br>
                 &bull; Jabatan: <strong>{{ $jabatan }}</strong>
             </div>
 
             <p>
-                Untuk mulai menggunakan akun Anda (mengakses absensi, perizinan, cuti, dinas luar, dll.), silakan klik tombol di bawah ini untuk <strong>membuat password baru</strong> Anda:
+                Untuk mulai menggunakan akun Anda (mengakses absensi, perizinan, cuti, dinas luar, dll.), silakan klik tombol di bawah ini untuk <strong>membuat password baru</strong> Anda. Setelah itu, masuk memakai <strong>username</strong> atau email di atas dan password baru tersebut:
             </p>
 
             <div class="btn-wrapper">

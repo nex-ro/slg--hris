@@ -24,6 +24,7 @@ class StatusKlaimDinasDiupdate extends Mailable implements ShouldQueue
     public string $sisaKurang;
     public ?string $catatanHrd;
     public ?string $diperiksaOleh;
+    public string $labelSisa;
 
     public function __construct(KlaimDinas $klaim)
     {
@@ -33,7 +34,8 @@ class StatusKlaimDinasDiupdate extends Mailable implements ShouldQueue
         $this->kegiatan = $klaim->kegiatan ?: '-';
         $this->totalRealisasi = 'Rp ' . number_format((float)$klaim->total_realisasi, 0, ',', '.');
         $this->cashAdvance = 'Rp ' . number_format((float)$klaim->cash_advance, 0, ',', '.');
-        $this->sisaKurang = 'Rp ' . number_format((float)$klaim->sisa_kurang, 0, ',', '.');
+        $this->labelSisa = $klaim->sisa_kurang < 0 ? 'Total Sisa Lebih' : 'Total Sisa Kurang';
+        $this->sisaKurang = 'Rp ' . number_format(abs((float)$klaim->sisa_kurang), 0, ',', '.');
         $this->catatanHrd = $klaim->catatan_hrd;
         $this->diperiksaOleh = $klaim->diperiksa_oleh_nama;
     }

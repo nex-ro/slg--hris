@@ -30,19 +30,14 @@ class JadikanAdmin extends Command
             return self::FAILURE;
         }
 
-        // Status head divisi utama jangan hilang hanya karena role utamanya berganti
+        // Status head divisi utama jangan hilang hanya karena role berganti
         $head = $user->divisi && $user->isHeadOf($user->divisi);
-        $lama = strtolower(trim((string) $user->role));
 
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         $user->forceFill(['role' => 'admin', 'primary_is_head' => $head])->save();
-        if ($lama !== '') {
-            Role::firstOrCreate(['name' => $lama, 'guard_name' => 'web']);
-            $user->assignRole($lama);
-        }
-        $user->assignRole('admin');
+        $user->syncRoles(['admin']);
 
-        $this->info("{$user->name} sekarang admin. Role lama tetap dimiliki.");
+        $this->info("{$user->name} sekarang admin.");
 
         return self::SUCCESS;
     }

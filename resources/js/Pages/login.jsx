@@ -7,7 +7,7 @@ export default function Login({ status, canResetPassword }) {
     const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const { data, setData, post, processing, errors, reset } = useForm({
-        email: '',
+        username: '',
         password: '',
         remember: false,
     });
@@ -129,24 +129,25 @@ export default function Login({ status, canResetPassword }) {
                                 )}
 
                                 <form onSubmit={submit} className="space-y-4">
-                                    {/* Email Field */}
+                                    {/* Username Field */}
                                     <div>
-                                        <label htmlFor="email" className="block text-sm font-semibold text-gray-700 mb-2">
-                                            Email Address
+                                        <label htmlFor="username" className="block text-sm font-semibold text-gray-700 mb-2">
+                                            Username
                                         </label>
                                         <input
-                                            type="email"
-                                            id="email"
-                                            name="email"
-                                            value={data.email}
-                                            onChange={(e) => setData('email', e.target.value)}
+                                            type="text"
+                                            id="username"
+                                            name="username"
+                                            value={data.username}
+                                            onChange={(e) => setData('username', e.target.value)}
                                             className="w-full px-4 py-3 bg-white border-2 border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all duration-200 text-gray-900 placeholder-gray-400"
-                                            placeholder="nama@email.com"
+                                            placeholder="Masukkan username Anda"
                                             autoComplete="username"
+                                            autoCapitalize="none"
                                             autoFocus
                                             required
                                         />
-                                        <InputError message={errors.email} className="mt-2" />
+                                        <InputError message={errors.username} className="mt-2" />
                                     </div>
 
                                     {/* Password Field */}
@@ -273,23 +274,24 @@ export default function Login({ status, canResetPassword }) {
                                     )}
 
                                     <form onSubmit={submit} className="space-y-3.5 sm:space-y-4">
-                                        {/* Email Field */}
+                                        {/* Username Field */}
                                         <div>
-                                            <label htmlFor="email-mobile" className="block text-sm font-semibold text-gray-700 mb-2">
-                                                Email Address
+                                            <label htmlFor="username-mobile" className="block text-sm font-semibold text-gray-700 mb-2">
+                                                Username
                                             </label>
                                             <input
-                                                type="email"
-                                                id="email-mobile"
-                                                name="email"
-                                                value={data.email}
-                                                onChange={(e) => setData('email', e.target.value)}
+                                                type="text"
+                                                id="username-mobile"
+                                                name="username"
+                                                value={data.username}
+                                                onChange={(e) => setData('username', e.target.value)}
                                                 className="w-full px-3.5 py-2.5 sm:px-4 sm:py-3 bg-white border-2 border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all duration-200 text-gray-900 placeholder-gray-400 text-sm"
-                                                placeholder="nama@email.com"
+                                                placeholder="Masukkan username Anda"
                                                 autoComplete="username"
+                                                autoCapitalize="none"
                                                 required
                                             />
-                                            <InputError message={errors.email} className="mt-2" />
+                                            <InputError message={errors.username} className="mt-2" />
                                         </div>
 
                                         {/* Password Field */}
@@ -372,7 +374,7 @@ export default function Login({ status, canResetPassword }) {
                 </div>
             </div>
                         {isLoading && (
-                <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+                <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-[99999] flex items-center justify-center">
                     <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
                         <div className="relative">
                             <div className="w-20 h-20 border-4 border-blue-200 rounded-full"></div>

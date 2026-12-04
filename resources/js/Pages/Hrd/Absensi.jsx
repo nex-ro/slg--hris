@@ -6,7 +6,9 @@ import { Head } from '@inertiajs/react';
 import { toast } from 'react-toastify';
 import { alertToast } from '../../utils/dialog';
 import 'react-toastify/dist/ReactToastify.css';
-function Absensi() {
+// divisi terisi = tampilan Head: data satu divisi, hanya lihat dan cetak absensi
+function Absensi({ divisi }) {
+  const modeHead = Boolean(divisi);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [kehadiranData, setKehadiranData] = useState({});
   const [loading, setLoading] = useState(false);
@@ -388,7 +390,7 @@ const handleStatusChange = async (kehadiranId, newStatus, userData = null, tangg
     setLoadingOverlay(true); // TAMBAH ini
     
     let csrfToken = getCsrfToken();
-    const endpoint = format === 'pdf' ? '/print-absensi-pdf' : '/print-absensi';
+    const endpoint = `${modeHead ? '/head' : ''}${format === 'pdf' ? '/print-absensi-pdf' : '/print-absensi'}`;
     const fileExtension = format === 'pdf' ? 'pdf' : 'xlsx';
     
     const response = await fetch(endpoint, {
@@ -484,7 +486,7 @@ const handleStatusChange = async (kehadiranId, newStatus, userData = null, tangg
   const defaultYangMakanIds = karyawanHadir
     .filter(k => {
       const st = (k.status || '').toLowerCase().trim();
-      return !defaultTidakMakanStatuses.includes(st);
+      return !k.user?.default_tidak_makan && !defaultTidakMakanStatuses.includes(st);
     })
     .map(k => k.user?.id || k.uid)
     .filter(id => id);
@@ -782,7 +784,7 @@ const ModalYangMakan = () => {
 
   useEffect(() => {
     fetchKehadiranData(selectedDate);
-  }, [selectedDate]);
+  }, [selectedDate, divisi]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -792,7 +794,10 @@ const ModalYangMakan = () => {
     setLoading(true);
     try {
       const formattedDate = formatDateForAPI(date);
-      const response = await fetch(`/kehadiran?tanggal=${formattedDate}`, {
+      const alamat = modeHead
+        ? `/kehadiran/divisi?tanggal=${formattedDate}&divisi=${encodeURIComponent(divisi)}`
+        : `/kehadiran?tanggal=${formattedDate}`;
+      const response = await fetch(alamat, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -992,7 +997,7 @@ const getStatusBadge = (item, idx) => {
   }
   
   // Jika status adalah N/A, tampilkan dropdown
-  if (status === 'N/A') {
+  if (status === 'N/A' && !modeHead) {
     return (
       <div className="relative">
         <button
@@ -1059,7 +1064,7 @@ const getStatusBadge = (item, idx) => {
           )}
         </span>
         {/* Icon HANYA muncul jika BELUM ada keterangan */}
-        {!item.keterangan && (
+        {!item.keterangan && !modeHead && (
           <button
             onClick={() => {
               setSelectedKehadiran(item);
@@ -1128,7 +1133,7 @@ const getStatusBadge = (item, idx) => {
 
   return (
     <LayoutTemplate>
-      <Head title="Absensi" />
+      <Head title={modeHead ? `Absensi ${divisi}` : 'Absensi'} />
       {showKeteranganModal && (
   <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
     <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full mx-4 overflow-hidden">
@@ -1347,14 +1352,16 @@ const getStatusBadge = (item, idx) => {
         </div>
       )}
 
-      <ManualInputModal 
-  isOpen={showManualInput}
-  kalender={selectedDate}
-  onClose={() => setShowManualInput(false)} 
-  onSave={handleManualSave}
-  getCsrfToken={getCsrfToken}        
-  fetchWithCsrf={fetchWithCsrf}      
-/>
+      {!modeHead && (
+        <ManualInputModal
+          isOpen={showManualInput}
+          kalender={selectedDate}
+          onClose={() => setShowManualInput(false)}
+          onSave={handleManualSave}
+          getCsrfToken={getCsrfToken}
+          fetchWithCsrf={fetchWithCsrf}
+        />
+      )}
 
 
       <div className="min-h-screen bg-gray-50">
@@ -1364,7 +1371,7 @@ const getStatusBadge = (item, idx) => {
               <div className="bg-indigo-600 p-2.5 rounded-xl shadow-lg">
                 <Calendar className="w-7 h-7 text-white" />
               </div>
-              <h1 className="text-3xl font-bold text-gray-800">Data Kehadiran</h1>
+              <h1 className="text-3xl font-bold text-gray-800">Data Kehadiran{modeHead ? ` Divisi ${divisi}` : ''}</h1>
             </div>
             <p className="text-gray-600 ml-14">Pilih tanggal untuk melihat data kehadiran karyawan</p>
           </div>
@@ -1529,6 +1536,7 @@ const getStatusBadge = (item, idx) => {
                         <span>Print Absensi</span>
                       </button>
 
+                      {!modeHead && (<>
                       <button
                         onClick={handlePrintKatering}
                         className="flex items-center gap-2 px-4 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-all text-sm font-medium shadow-md"
@@ -1543,6 +1551,7 @@ const getStatusBadge = (item, idx) => {
                         <UserPlus className="h-5 w-5" />
                         Tambah Manual
                       </button>
+                      </>)}
 
                     </div>
                   </div>
@@ -1767,7 +1776,7 @@ const getStatusBadge = (item, idx) => {
 
     {/* Loading Overlay */}
     {loadingOverlay && (
-      <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+      <div style={{margin:"0px", padding:"0px"}} className="fixed inset-0 bg-black bg-opacity-50 z-[99999] flex items-center justify-center">
         <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center space-y-4">
           <div className="relative">
             <div className="w-20 h-20 border-4 border-indigo-200 rounded-full"></div>
