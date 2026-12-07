@@ -1466,7 +1466,7 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                     
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Disetujui Pimpinan
+                        Disetujui (Manager/Head/Direksi)
                       </label>
                       <select
                         name="disetujui"
@@ -1474,7 +1474,7 @@ const paginatedValidasiCuti = filteredValidasiCuti.slice(
                         onChange={handleInputChange}
                         className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                       >
-                        <option value="">Pilih Pimpinan</option>
+                        <option value="">Pilih Manager/Head/Direksi</option>
                         {pilihan.pimpinan.map((o) => (
 <option key={o.id} value={o.id}>{labelPilihan(o)}</option>
 ))}

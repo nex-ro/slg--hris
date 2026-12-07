@@ -65,11 +65,14 @@ class PeriodeCuti
             ->where(fn ($q) => $q->whereNull('status_final')->orWhere('status_final', '!=', 'ditolak'))
             ->sum('jumlah_hari');
 
-        return max(0, self::MAKS_PINJAM_BARU - (float) $dipakai);
+        // Pinjaman yang dicatat manual lewat jatah (tanpa riwayat pemakaian) tetap terhitung
+        $dipakai = max((float) $dipakai, (float) $jatah->pinjam_tahun_prev);
+
+        return max(0, self::MAKS_PINJAM_BARU - $dipakai);
     }
 
     /** Pesan penolakan bila pegawai baru melanggar aturan pinjam; null bila boleh. */
-    public function tolakPinjaman(User $user, JatahCuti $jatah, float $hari): ?string
+    public function tolakPinjaman(User $user, JatahCuti $jatah, float $hari, bool $abaikanBatas = false): ?string
     {
         if (!$this->pegawaiBaru($user) || (int) $jatah->tahun_ke === 0) {
             return null;
@@ -79,9 +82,18 @@ class PeriodeCuti
             return 'Pegawai di bawah 1 tahun hanya bisa meminjam jatah tahun ke-1.';
         }
 
+        // Input manual HRD boleh melebihi batas; setelahnya pegawai tidak bisa meminjam lagi
+        if ($abaikanBatas) {
+            return null;
+        }
+
         $sisa = $this->sisaPinjam($jatah);
         if ($hari <= $sisa) {
             return null;
+        }
+
+        if ($sisa <= 0) {
+            return 'Jatah pinjaman cuti sudah habis (batas ' . self::MAKS_PINJAM_BARU . ' hari sudah terpakai).';
         }
 
         return 'Pegawai di bawah 1 tahun hanya bisa meminjam maksimal ' . self::MAKS_PINJAM_BARU

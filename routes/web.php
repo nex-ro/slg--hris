@@ -210,6 +210,8 @@ Route::middleware('auth')->group(function () {
     // Persetujuan cuti: controller memastikan hanya penyetuju yang ditunjuk
     Route::post('/hrd/cuti/approval', [CutiController::class, 'approval'])->name('hrd.cuti.approval');
     Route::get('/api/holidays', [UserController::class, 'holiday']);
+    // Kalender libur (hanya lihat) untuk semua yang sudah login
+    Route::get('/kalender-libur', [HolidayController::class, 'kalender'])->name('kalender.libur');
     Route::delete('/cuti/pengajuan/{id}', [CutiController::class, 'destroyPengajuan'])->name('cuti.destroy-pengajuan');
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

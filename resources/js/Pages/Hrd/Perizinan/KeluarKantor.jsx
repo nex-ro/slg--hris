@@ -199,6 +199,27 @@ import { confirmToast } from '../../../utils/dialog';
     fetchUsersAndHeads();
   }, []);
 
+  // Daftar "Diketahui Oleh" mengikuti divisi karyawan yang dipilih (Head/SPV/Manager divisinya)
+  useEffect(() => {
+    const uidPemohon = isHead ? currentUser?.id : formData.uid;
+    if (!uidPemohon) return;
+    let batal = false;
+    fetch(`/api/heads?uid=${encodeURIComponent(uidPemohon)}`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (batal || !json) return;
+        const daftar = json.data || json;
+        setHeads(daftar);
+        setFormData((prev) => (
+          prev.uid_diketahui && !daftar.some((h) => String(h.id) === String(prev.uid_diketahui))
+            ? { ...prev, uid_diketahui: '' }
+            : prev
+        ));
+      })
+      .catch(() => {});
+    return () => { batal = true; };
+  }, [formData.uid, isHead]);
+
   // Reset form
   const resetForm = () => {
   setFormData({
@@ -233,7 +254,7 @@ const getSelectedHeadName = () => {
     const errors = {};
     
     if (!isHead && !formData.uid) errors.uid = 'Karyawan harus dipilih';
-    if (!formData.uid_diketahui) errors.uid_diketahui = 'Head yang mengetahui harus dipilih';
+    if (!formData.uid_diketahui) errors.uid_diketahui = 'Head/SPV/Manager yang mengetahui harus dipilih';
     if (!formData.tanggal) errors.tanggal = 'Tanggal harus diisi';
     if (!formData.keperluan) errors.keperluan = 'Keperluan harus diisi';
     
@@ -1460,7 +1481,7 @@ const getSelectedHeadName = () => {
               {/* Pilih Head yang Mengetahui */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Diketahui Oleh <span className="text-red-500">*</span>
+                  Diketahui Oleh (Head/SPV/Manager Divisi) <span className="text-red-500">*</span>
                 </label>
 
                 <div className="relative">
@@ -1551,7 +1572,7 @@ const getSelectedHeadName = () => {
                 </div>
                 
                 <p className="mt-1 text-xs text-gray-500">
-                  Pilih user yang akan diberitahu tentang perizinan ini
+                  Pilih Head, SPV, atau Manager dari divisi karyawan. Pilih karyawan terlebih dahulu.
                 </p>
                 
                 {formErrors.uid_diketahui && (

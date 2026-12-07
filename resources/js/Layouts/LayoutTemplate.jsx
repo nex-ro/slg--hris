@@ -104,6 +104,7 @@ const LayoutTemplate = ({ children }) => {
       { icon: Thermometer, label: 'Sakit', href: '/pegawai/sakit' },
       { icon: CalendarClock, label: 'Izin Keluar Kantor', href: '/pegawai/izin' },
       { icon: UmbrellaIcon, label: 'Izin Cuti', href: '/pegawai/cuti' },
+      { icon: Calendar1, label: 'Kalender Kantor', href: '/kalender-libur' },
       {
         icon: MapPin,
         label: 'Dinas Luar',

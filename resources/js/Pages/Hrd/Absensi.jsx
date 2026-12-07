@@ -360,10 +360,13 @@ const handleStatusChange = async (kehadiranId, newStatus, userData = null, tangg
       });
 
       if (!retryResponse.ok) {
-        throw new Error(`HTTP error! status: ${retryResponse.status}`);
+        const galat = await retryResponse.json().catch(() => null);
+        throw new Error(galat?.message || `HTTP error! status: ${retryResponse.status}`);
       }
     } else if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      // Tampilkan alasan dari server (mis. sisa cuti tidak cukup untuk C1/C2)
+      const galat = await response.json().catch(() => null);
+      throw new Error(galat?.message || `HTTP error! status: ${response.status}`);
     }
 
     await fetchKehadiranData(selectedDate);

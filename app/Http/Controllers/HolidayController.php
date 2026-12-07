@@ -52,6 +52,22 @@ class HolidayController extends Controller
         ]);
     }
     
+    /** Kalender libur untuk semua pegawai: hanya melihat, tanpa tambah/ubah/hapus. */
+    public function kalender()
+    {
+        $holidays = Holiday::whereBetween('date', [now()->subYear()->startOfYear(), now()->addYears(2)->endOfYear()])
+            ->orderBy('date')
+            ->get()
+            ->mapWithKeys(fn ($h) => [$h->date->format('Y-m-d') => ['name' => $h->name, 'jenis' => $h->jenis_liburan]])
+            ->all();
+
+        return Inertia::render('User/KalenderLibur', [
+            'holidays' => $holidays,
+            'tahun' => (int) now()->year,
+            'bulan' => (int) now()->month,
+        ]);
+    }
+
     public function store(Request $request)
     {
         $request->validate([

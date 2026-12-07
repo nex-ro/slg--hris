@@ -25,8 +25,10 @@ class CutiApproval
 
         $atasan = $isHead ? collect() : $own->where('is_head', false)->values();
 
-        // Head divisi di urutan pertama (pilihan bawaan), lalu Direktur
+        // Disetujui oleh Head divisi, lalu Manager divisi, lalu Direksi
+        $managerDivisi = $isHead ? collect() : $own->filter(fn ($o) => str_starts_with($o['peran'], 'Manager '));
         $pimpinan = ($isHead ? collect() : $own->where('is_head', true))
+            ->concat($managerDivisi)
             ->concat($this->dinas->direkturOptions($requester))
             ->unique('id')
             ->values();

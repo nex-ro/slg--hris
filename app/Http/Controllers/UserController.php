@@ -85,12 +85,20 @@ class UserController extends Controller
         }
     }
 
-    // Filter Divisi dari params
-    if ($request->has('filterDivisi') && $request->filterDivisi != '') {
-        $query->where(function ($q) use ($request) {
-            $q->where('divisi', $request->filterDivisi)
-              ->orWhereHas('positions', fn ($p) => $p->where('divisi', $request->filterDivisi));
-        });
+    // Filter divisi & jabatan: cocok bila jabatan utama ATAU salah satu jabatan tambahan (multi role)
+    // memenuhinya. Jika keduanya dipilih, keduanya harus cocok pada baris jabatan yang sama.
+    $filterDivisi = $request->filled('filterDivisi') ? $request->filterDivisi : $request->input('divisi');
+    $filterJabatan = $request->input('jabatan');
+    if (filled($filterDivisi) || filled($filterJabatan)) {
+        $cocok = function ($q) use ($filterDivisi, $filterJabatan) {
+            if (filled($filterDivisi)) {
+                $q->where('divisi', $filterDivisi);
+            }
+            if (filled($filterJabatan)) {
+                $q->where('jabatan', $filterJabatan);
+            }
+        };
+        $query->where(fn ($q) => $q->where($cocok)->orWhereHas('positions', $cocok));
     }
 
     // Search
@@ -102,16 +110,6 @@ class UserController extends Controller
               ->orWhere('email', 'like', "%{$search}%")
               ->orWhere('id', 'like', "%{$search}%");
         });
-    }
-
-    // Filter Divisi (dari dropdown filter biasa)
-    if ($request->has('divisi') && $request->divisi != '' && !$request->has('filterDivisi')) {
-        $query->where('divisi', $request->divisi);
-    }
-
-    // Filter Jabatan
-    if ($request->has('jabatan') && $request->jabatan != '') {
-        $query->where('jabatan', $request->jabatan);
     }
 
     // Filter Tower
@@ -136,24 +134,26 @@ class UserController extends Controller
     // Paginate setelah seluruh hasil diurutkan agar urutan konsisten antar halaman.
     $users = $query->orderBy($sortBy, $sortDirection)->orderBy('id', 'desc')->paginate(15);
 
-    $divisiQuery = User::select('divisi')
-        ->distinct()
-        ->whereNotNull('divisi')
-        ->where('active', 1)
-        ->where('divisi', '!=', '');
-    
-    if ($request->has('filterDivisi') && $request->filterDivisi != '') {
-        $divisiQuery->where('divisi', $request->filterDivisi);
-    }
-    
-    $divisiList = $divisiQuery->orderBy('divisi')->pluck('divisi');
-        
-    $jabatanList = User::select('jabatan')
-        ->distinct()
-        ->whereNotNull('jabatan')
-        ->where('jabatan', '!=', '')
-        ->orderBy('jabatan')
-        ->pluck('jabatan');
+    // Pilihan filter: jabatan/divisi utama + tambahan, tiap nama hanya tampil satu kali
+    $posisiAktif = \App\Models\UserPosition::join('users', 'users.id', '=', 'user_positions.user_id')
+        ->where('users.active', 1);
+    $unikSorted = fn ($daftar) => collect($daftar)
+        ->map(fn ($n) => trim((string) $n))
+        ->filter()
+        ->unique(fn ($n) => mb_strtolower($n))
+        ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+        ->values();
+
+    $divisiList = $request->filled('filterDivisi')
+        ? collect([$request->filterDivisi])
+        : $unikSorted(
+            User::where('active', 1)->pluck('divisi')
+                ->merge((clone $posisiAktif)->pluck('user_positions.divisi'))
+        );
+
+    $jabatanList = $unikSorted(
+        User::pluck('jabatan')->merge((clone $posisiAktif)->pluck('user_positions.jabatan'))
+    );
 
     $actor = $request->user();
 

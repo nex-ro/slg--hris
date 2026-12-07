@@ -22,13 +22,8 @@ class IzinController extends Controller
 {
 public function index()
 {
-    $heads = User::select('id', 'name', 'jabatan', 'role')
-        ->where('id', '!=', Auth::id())
-        ->where('active', true)
-        ->whereNull('tanggal_keluar')
-        ->orderBy('name')
-        ->get();
-        
+    $heads = $this->calonPengetahui(Auth::user());
+
     $perizinans = Perizinan::where('uid', Auth::id())
         ->with([
             'user:id,name,email,jabatan',
@@ -56,14 +51,64 @@ public function index()
     ]);
 }
 
-public function getHeads()
+/**
+ * Daftar yang boleh dipilih di "Diketahui Oleh": Head, SPV, atau Manager dari divisi pemohon.
+ * Jika divisi pemohon belum punya satu pun, tampilkan semua Head/SPV/Manager agar form tidak buntu.
+ */
+private function calonPengetahui(?User $pemohon)
 {
-    $heads = User::select('id', 'name', 'email', 'jabatan', 'role')
-        ->where('active', 1)
+    $kunci = [];
+    if ($pemohon) {
+        $pemohon->loadMissing('positions');
+        $kunci = collect([$pemohon->divisi])->merge($pemohon->positions->pluck('divisi'))
+            ->map(fn ($d) => User::divisionKey($d))
+            ->filter()
+            ->unique()
+            ->all();
+    }
+
+    $penyetuju = User::with(['positions', 'roles'])
+        ->where('active', true)
         ->whereNull('tanggal_keluar')
+        ->when($pemohon, fn ($q) => $q->where('id', '!=', $pemohon->id))
         ->orderBy('name')
-        ->get();
-    
+        ->get()
+        ->filter(fn (User $u) => $u->isHead() || $u->isSpvOrManager()
+            || $u->hasAnyRoleName(['spv', 'supervisor', 'manager']));
+
+    $sedivisi = $penyetuju->filter(function (User $u) use ($kunci) {
+        $divisi = collect($u->headDivisions());
+        if ($u->hasAnyRoleName(['spv', 'supervisor', 'manager']) || $u->primary_is_spv || $u->primary_is_manager) {
+            $divisi->push($u->divisi);
+        }
+        $divisi = $divisi->merge($u->positions->filter(fn ($p) => $p->is_head || $p->is_spv || $p->is_manager)->pluck('divisi'))
+            ->map(fn ($d) => User::divisionKey($d));
+
+        return $divisi->intersect($kunci)->isNotEmpty();
+    });
+
+    return ($sedivisi->isNotEmpty() ? $sedivisi : $penyetuju)
+        ->map(fn (User $u) => [
+            'id' => $u->id,
+            'name' => $u->name,
+            'email' => $u->email,
+            'jabatan' => $u->jabatan,
+            'divisi' => $u->divisi,
+            'role' => $u->role,
+        ])
+        ->values();
+}
+
+private function pengetahuValid(?User $pemohon, $uidDiketahui): bool
+{
+    return $this->calonPengetahui($pemohon)->contains(fn ($u) => (int) $u['id'] === (int) $uidDiketahui);
+}
+
+public function getHeads(Request $request)
+{
+    $pemohon = $request->filled('uid') ? User::find($request->uid) : null;
+    $heads = $this->calonPengetahui($pemohon);
+
     return response()->json([
         'success' => true,
         'data' => $heads
@@ -187,6 +232,12 @@ private function updateKehadiranIzin($perizinan)
         if ($validator->fails()) {
             return redirect()->back()
                 ->withErrors($validator)
+                ->withInput();
+        }
+
+        if (!$this->pengetahuValid(Auth::user(), $request->uid_diketahui)) {
+            return redirect()->back()
+                ->withErrors(['uid_diketahui' => 'Diketahui oleh harus Head/SPV/Manager dari divisi Anda'])
                 ->withInput();
         }
 
@@ -334,6 +385,12 @@ private function updateKehadiranIzin($perizinan)
             \Log::warning('Validation failed:', $validator->errors()->toArray());
             return redirect()->back()
                 ->withErrors($validator)
+                ->withInput();
+        }
+
+        if (!$this->pengetahuValid(Auth::user(), $request->uid_diketahui)) {
+            return redirect()->back()
+                ->withErrors(['uid_diketahui' => 'Diketahui oleh harus Head/SPV/Manager dari divisi Anda'])
                 ->withInput();
         }
 
@@ -811,6 +868,14 @@ private function queueNotificationToAllHrd(Perizinan $perizinan): void
             'success' => false,
             'message' => 'Validasi gagal',
             'errors' => $validator->errors()
+        ], 422);
+    }
+
+    if (!$this->pengetahuValid(User::find($request->uid), $request->uid_diketahui)) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Validasi gagal',
+            'errors' => ['uid_diketahui' => ['Diketahui oleh harus Head/SPV/Manager dari divisi karyawan tersebut']]
         ], 422);
     }
 

@@ -998,14 +998,14 @@ const formatHari = (hari) => {
                     {/* Disetujui */}
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Disetujui (Pimpinan)
+                        Disetujui (Manager/Head/Direksi)
                       </label>
                       <SearchableSelect
                         name="disetujui"
                         value={formData.disetujui}
                         onChange={handleInputChange}
                         options={pilihan.pimpinan}
-                        placeholder="Pilih Pimpinan"
+                        placeholder="Pilih Manager/Head/Direksi"
                         error={errors.disetujui}
                       />
                     </div>

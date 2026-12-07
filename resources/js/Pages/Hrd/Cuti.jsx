@@ -81,7 +81,10 @@ const sisaPinjamBaru = (userId, jatah) => {
       cuti.status_final !== 'ditolak')
     .reduce((sum, cuti) => sum + parseFloat(cuti.jumlah_hari || 0), 0);
 
-  return Math.max(0, Math.min(parseFloat(jatah?.sisa_cuti || 0), 4 - dipakai));
+  // Pinjaman yang dicatat langsung di jatah (tanpa riwayat pemakaian) tetap terhitung
+  const terpakai = Math.max(dipakai, parseFloat(jatah?.pinjam_tahun_prev || 0));
+
+  return Math.max(0, Math.min(parseFloat(jatah?.sisa_cuti || 0), 4 - terpakai));
 };
 
 const calculatePendingCuti = (userId, jatahCutiId) => {
@@ -129,15 +132,13 @@ const openManualCutiModal = (userGroup) => {
     if (sisaEfektif > 0) {
       if (tahunKe < activePeriod) return true;
       if (tahunKe === activePeriod) return true;
-      if (tahunKe === activePeriod + 1) return activePeriod >= 1 || sisaPinjamBaru(userGroup.user.id, item) > 0;
+      // Input manual HRD tidak dibatasi 4 hari; cukup selama jatah tahun ke-1 masih tersisa
+      if (tahunKe === activePeriod + 1) return true;
     }
     return false;
   }).map(item => {
     const cutiDiproses = calculatePendingCuti(userGroup.user.id, item.id);
-    const pinjamBaru = activePeriod === 0 && parseInt(item.tahun_ke) === 1;
-    const sisaEfektif = pinjamBaru
-      ? sisaPinjamBaru(userGroup.user.id, item)
-      : parseFloat(item.sisa_cuti) - cutiDiproses;
+    const sisaEfektif = parseFloat(item.sisa_cuti) - cutiDiproses;
     
     return {
       ...item,
@@ -1017,6 +1018,13 @@ const closeUserDetailModal = () => {
   };
 
   const canApproveAsHRD = (cuti) => {
+    // Cuti C1/C2 dari absensi: HRD mana pun (bukan pemilik cuti) boleh ACC
+    if (cuti.sumber === 'absensi') {
+      return cuti.status_diketahui_hrd === 'diproses' &&
+             cuti.status_final === 'diproses' &&
+             parseInt(cuti.uid) !== parseInt(currentUserId);
+    }
+
     const cutiHrdId = parseInt(cuti.diketahui_hrd);
     const userId = parseInt(currentUserId);
 
@@ -1747,10 +1755,28 @@ const handlePageChangePengajuan = (page) => {
                         <div className="flex flex-col gap-2">
                           {cuti.status_diketahui_hrd ? getStatusBadge(cuti.status_diketahui_hrd) : '-'}
                           {canApproveAsHRD(cuti) && (
-                            <TombolAcc
-                              onSetuju={() => handleApproval(cuti.id, 'hrd', 'disetujui')}
-                              onTolak={() => handleApproval(cuti.id, 'hrd', 'ditolak')}
-                            />
+                            cuti.sumber === 'absensi' ? (
+                              // Cuti C1/C2 dari absensi: tombol ACC dan Tolak
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={() => handleApproval(cuti.id, 'hrd', 'disetujui')}
+                                  className="px-4 py-1.5 bg-green-600 text-white text-xs font-semibold rounded-lg hover:bg-green-700 transition-colors"
+                                >
+                                  ACC
+                                </button>
+                                <button
+                                  onClick={() => handleApproval(cuti.id, 'hrd', 'ditolak')}
+                                  className="px-4 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 transition-colors"
+                                >
+                                  Tolak
+                                </button>
+                              </div>
+                            ) : (
+                              <TombolAcc
+                                onSetuju={() => handleApproval(cuti.id, 'hrd', 'disetujui')}
+                                onTolak={() => handleApproval(cuti.id, 'hrd', 'ditolak')}
+                              />
+                            )
                           )}
                         </div>
                       </td>
@@ -2035,7 +2061,7 @@ const handlePageChangePengajuan = (page) => {
             )}
 
             {/* HRD */}
-            {selectedCuti.diketahui_hrd_user && (
+            {(selectedCuti.diketahui_hrd_user || selectedCuti.sumber === 'absensi') && (
               <div className={`rounded-lg p-4 ${
                 selectedCuti.status_final === 'ditolak' || selectedCuti.status_final === 'disetujui'
                   ? 'bg-gray-100 opacity-75'
@@ -2050,10 +2076,10 @@ const handlePageChangePengajuan = (page) => {
                     </div>
                     <div>
                       <p className="text-sm font-medium text-gray-900">
-                        {selectedCuti.diketahui_hrd_user.name}
+                        {selectedCuti.diketahui_hrd_user?.name || 'Menunggu HRD'}
                       </p>
                       <p className="text-xs text-gray-600">
-                        {selectedCuti.diketahui_hrd_user.jabatan || 'HRD'}
+                        {selectedCuti.diketahui_hrd_user?.jabatan || 'HRD'}
                       </p>
                     </div>
                   </div>
@@ -2982,7 +3008,7 @@ const handlePageChangePengajuan = (page) => {
     {/* Disetujui Pimpinan */}
     <div>
       <label className="block text-sm font-medium text-gray-700 mb-2">
-        Disetujui Pimpinan
+        Disetujui (Manager/Head/Direksi)
       </label>
       <select
         name="disetujui"
@@ -2990,7 +3016,7 @@ const handlePageChangePengajuan = (page) => {
         onChange={handleInputChange}
         className="w-full px-4 py-2 border border-gray-300 rounded-lg"
       >
-        <option value="">Pilih Pimpinan</option>
+        <option value="">Pilih Manager/Head/Direksi</option>
         {pilihan.pimpinan.map((o) => (
 <option key={o.id} value={o.id}>{labelPilihan(o)}</option>
 ))}

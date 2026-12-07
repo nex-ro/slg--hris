@@ -23,15 +23,8 @@ export function useCutiApprovers(open, uid, setFormData) {
       })
       .then((data) => {
         if (batal) return;
+        // Alur persetujuan awalnya kosong: pemohon memilih sendiri, tidak semuanya wajib diisi
         setOptions({ ...data, loaded: true });
-        // Isi pilihan bawaan tanpa menimpa yang sudah dipilih
-        setFormData((prev) => {
-          const next = { ...prev };
-          Object.entries(data.default).forEach(([field, id]) => {
-            if (!next[field] && id) next[field] = id;
-          });
-          return next;
-        });
       })
       .catch(() => {
         if (!batal) toast.error('Gagal memuat data penyetuju.');

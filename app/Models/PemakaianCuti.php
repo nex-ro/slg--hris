@@ -30,6 +30,8 @@ class PemakaianCuti extends Model
         'catatan',
         'id_penerima_tugas',
          'is_manual',
+        'sumber',
+        'kehadiran_id',
         'file_path',
         'tugas'
     ];

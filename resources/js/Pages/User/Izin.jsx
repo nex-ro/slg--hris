@@ -620,14 +620,14 @@ const handleDelete = async (id) => {
                 )}
               <div className="mb-4">
                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Diketahui Oleh (Head) <span className="text-red-500">*</span>
+                  Diketahui Oleh (Head/SPV/Manager Divisi) <span className="text-red-500">*</span>
                 </label>
                 <SearchableSelect
                   name="uid_diketahui"
                   value={data.uid_diketahui}
                   onChange={(e) => setData('uid_diketahui', e.target.value)}
                   options={heads || []}
-                  placeholder="Pilih Head"
+                  placeholder="Pilih Head/SPV/Manager divisi Anda"
                   error={errors.uid_diketahui}
                 />
               </div>
@@ -770,14 +770,14 @@ const handleDelete = async (id) => {
 
                 <div className="mb-4">
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Diketahui Oleh (Head) <span className="text-red-500">*</span>
+                    Diketahui Oleh (Head/SPV/Manager Divisi) <span className="text-red-500">*</span>
                   </label>
                   <SearchableSelect
                     name="uid_diketahui"
                     value={editData.uid_diketahui}
                     onChange={(e) => setEditData('uid_diketahui', e.target.value)}
                     options={heads || []}
-                    placeholder="Pilih Head"
+                    placeholder="Pilih Head/SPV/Manager divisi Anda"
                     error={editErrors.uid_diketahui}
                   />
                 </div>

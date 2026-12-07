@@ -353,6 +353,17 @@ public function approval(Request $request)
         return back()->withErrors(['error' => 'Status pengajuan ini sudah final']);
     }
 
+    // Cuti C1/C2 dari absensi: hanya HRD yang ACC (tanpa atasan/pimpinan); HRD mana pun boleh memutuskan
+    if ($pemakaianCuti->sumber === \App\Services\CutiAbsensi::SUMBER) {
+        if ($validated['approval_type'] !== 'hrd' || !$user->hasAnyRoleName(['admin', 'hrd'])) {
+            return back()->withErrors(['error' => 'Cuti dari absensi hanya bisa disetujui atau ditolak oleh HRD.']);
+        }
+        if ($ditolak = $this->tolakJikaTerkunci($pemakaianCuti->uid)) {
+            return $ditolak;
+        }
+        $pemakaianCuti->diketahui_hrd = $user->id;
+    }
+
     // Validasi hak approval
     $canApprove = false;
     $statusField = '';
@@ -423,6 +434,9 @@ public function approval(Request $request)
                 'sisa_cuti' => floatval($jatahCuti->sisa_cuti)
             ]);
         }
+
+        // Cuti dari input absensi (C1/C2): catat hasil ACC ke absensi
+        app(\App\Services\CutiAbsensi::class)->sinkron($pemakaianCuti->fresh());
 
         \DB::commit();
 
@@ -670,6 +684,7 @@ private function calculateActivePeriod($tmk)
             'alasan' => $item->alasan,
             'catatan' => $item->catatan,
             'is_manual' => $item->is_manual ?? false,
+            'sumber' => $item->sumber,
             'file_path' => $item->file_path ?? null,
             'cuti_setengah_hari' => $item->cuti_setengah_hari ?? false,
             'id_penerima_tugas' => $item->id_penerima_tugas,
@@ -1486,7 +1501,7 @@ public function storeManualCuti(Request $request)
                 return back()->withErrors(['error' => 'Sisa cuti tidak mencukupi. Sisa tersedia: ' . (float) $jatahCuti->sisa_cuti . ' hari']);
             }
 
-            if ($pesan = app(PeriodeCuti::class)->tolakPinjaman(User::findOrFail($validated['uid']), $jatahCuti, $jumlahHari)) {
+            if ($pesan = app(PeriodeCuti::class)->tolakPinjaman(User::findOrFail($validated['uid']), $jatahCuti, $jumlahHari, true)) {
                 return back()->withErrors(['error' => $pesan]);
             }
 
@@ -1643,6 +1658,11 @@ public function updateStatusDirect(Request $request, $id)
     try {
         $statusSebelumnya = $pemakaianCuti->status_final;
         
+        // Cuti dari absensi: HRD yang memutuskan tercatat sebagai pemberi ACC
+        if ($pemakaianCuti->sumber === \App\Services\CutiAbsensi::SUMBER) {
+            $pemakaianCuti->diketahui_hrd = $user->id;
+        }
+
         // Update semua status approval menjadi sesuai dengan status final yang dipilih
         if ($pemakaianCuti->diketahui_atasan) {
             $pemakaianCuti->status_diketahui_atasan = $validated['status_final'];
@@ -1768,6 +1788,9 @@ public function updateStatusDirect(Request $request, $id)
             \Log::info('✅ Edit Status: Jatah cuti dikembalikan karena diubah ke ditolak');
         }
         
+        // Cuti dari input absensi (C1/C2): catat hasil ACC ke absensi
+        app(\App\Services\CutiAbsensi::class)->sinkron($pemakaianCuti->fresh());
+
         \DB::commit();
         
         // ✅ Kirim email notifikasi ke pegawai yang bersangkutan & penerima tugas jika status berubah

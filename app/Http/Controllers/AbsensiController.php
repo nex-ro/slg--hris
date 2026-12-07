@@ -20,9 +20,29 @@ use App\Exports\KehadiranExport;
 use App\Exports\RekapKehadiranSheet;
 use App\Exports\SummaryKetepatanSheet;
 use Barryvdh\DomPDF\Facade\Pdf;
+use App\Services\CutiAbsensi;
 
 class AbsensiController extends Controller
 {
+    /**
+     * C1 (cuti 1 hari) / C2 (setengah hari) dari absensi masuk ke riwayat cuti, menunggu ACC HRD.
+     * Hanya bereaksi pada perubahan status baru; data lama yang tidak diubah tidak disentuh.
+     */
+    private function selarasCuti(?string $statusLama, Kehadiran $kehadiran): ?string
+    {
+        $cuti = app(CutiAbsensi::class);
+        $statusBaru = $kehadiran->status;
+
+        if ($statusBaru === $statusLama) {
+            return null;
+        }
+        if ($cuti->berlaku($statusLama)) {
+            $cuti->lepas($kehadiran, auth()->user());
+        }
+
+        return $cuti->berlaku($statusBaru) ? $cuti->ajukan($kehadiran, auth()->user()) : null;
+    }
+
     public function absensiHead($divisi)
     {
         abort_unless(auth()->user()->canViewDivision($divisi), 403, 'Anda bukan head divisi ini.');
@@ -242,14 +262,26 @@ public function storeInputTidak(Request $request)
                         'tanggal' => $date->format('d-m-Y')
                     ];
                 } else {
+                    // C1/C2 harus lolos cek jatah dahulu; bila tidak, baris ini dilewati
+                    if ($pesanCuti = app(CutiAbsensi::class)->cek((int) $userId, $date->format('Y-m-d'), $validated['status'])) {
+                        $skipped++;
+                        $skippedDetails[] = [
+                            'nama' => \App\Models\User::find($userId)->name ?? 'Unknown',
+                            'tanggal' => $date->format('d-m-Y') . ' (' . $pesanCuti . ')'
+                        ];
+                        continue;
+                    }
+
                     // Buat data baru jika belum ada
-                    Kehadiran::create([
+                    $baru = Kehadiran::create([
                         'tanggal' => $date->format('Y-m-d'),
                         'uid' => $userId,
                         'status' => $validated['status'],
                         'jam_kedatangan' => '00:00:00',
                         'jam_pulang' => '00:00:00',
                     ]);
+                    // C1/C2 otomatis masuk riwayat cuti, menunggu ACC HRD
+                    app(CutiAbsensi::class)->ajukan($baru, auth()->user());
                     $created++;
                 }
             }
@@ -782,6 +814,13 @@ public function printKateringPDF(Request $request)
             ->where('uid', $request->user_id)
             ->first();
 
+        $statusLama = $kehadiran?->status;
+        $cutiAbsensi = app(CutiAbsensi::class);
+        if ($finalStatus !== $statusLama && $cutiAbsensi->berlaku($finalStatus)
+            && ($pesanCuti = $cutiAbsensi->cek((int) $request->user_id, $request->tanggal, $finalStatus))) {
+            return response()->json(['success' => false, 'message' => $pesanCuti], 422);
+        }
+
         if ($kehadiran) {
             // Update data yang sudah ada
             $kehadiran->update([
@@ -803,6 +842,14 @@ public function printKateringPDF(Request $request)
             
             $message = 'Data kehadiran berhasil disimpan';
         }
+
+        if ($pesanCuti = $this->selarasCuti($statusLama, $kehadiran->refresh())) {
+            return response()->json(['success' => false, 'message' => $pesanCuti], 422);
+        }
+        if ($cutiAbsensi->berlaku($kehadiran->status)) {
+            $message .= ' - ' . $kehadiran->status . ' masuk riwayat cuti, menunggu ACC HRD';
+        }
+        $kehadiran->refresh();
 
         return response()->json([
             'success' => true,
@@ -1258,11 +1305,20 @@ public function updateStatus(Request $request)
                 ], 404);
             }
 
+            $statusLama = $kehadiran->status;
+            if ($validated['status'] !== $statusLama && ($pesanCuti = app(CutiAbsensi::class)->cek((int) $kehadiran->uid, Carbon::parse($kehadiran->tanggal)->toDateString(), $validated['status']))) {
+                return response()->json(['success' => false, 'message' => $pesanCuti], 422);
+            }
+
             $kehadiran->update([
                 'status' => $validated['status'],
                 'jam_kedatangan' => $validated['jam_kedatangan'] ?? '00:00',
                 'jam_pulang' => $validated['jam_pulang'] ?? '00:00',
             ]);
+
+            if ($pesanCuti = $this->selarasCuti($statusLama, $kehadiran->refresh())) {
+                return response()->json(['success' => false, 'message' => $pesanCuti], 422);
+            }
 
             return response()->json([
                 'success' => true,
@@ -1277,6 +1333,12 @@ public function updateStatus(Request $request)
                 ->where('tanggal', $validated['tanggal'])
                 ->first();
 
+            $cutiAbsensi = app(CutiAbsensi::class);
+            $statusLamaAda = $existingKehadiran?->status;
+            if ($validated['status'] !== $statusLamaAda && ($pesanCuti = $cutiAbsensi->cek((int) $validated['uid'], Carbon::parse($validated['tanggal'])->toDateString(), $validated['status']))) {
+                return response()->json(['success' => false, 'message' => $pesanCuti], 422);
+            }
+
             if ($existingKehadiran) {
                 // Jika sudah ada, update saja
                 $existingKehadiran->update([
@@ -1284,6 +1346,10 @@ public function updateStatus(Request $request)
                     'jam_kedatangan' => $validated['jam_kedatangan'] ?? '00:00',
                     'jam_pulang' => $validated['jam_pulang'] ?? '00:00',
                 ]);
+
+                if ($pesanCuti = $this->selarasCuti($statusLamaAda, $existingKehadiran->refresh())) {
+                    return response()->json(['success' => false, 'message' => $pesanCuti], 422);
+                }
 
                 return response()->json([
                     'success' => true,
@@ -1300,6 +1366,10 @@ public function updateStatus(Request $request)
                 'jam_kedatangan' => $validated['jam_kedatangan'] ?? '00:00',
                 'jam_pulang' => $validated['jam_pulang'] ?? '00:00',
             ]);
+
+            if ($pesanCuti = $this->selarasCuti(null, $kehadiran->refresh())) {
+                return response()->json(['success' => false, 'message' => $pesanCuti], 422);
+            }
 
             return response()->json([
                 'success' => true,
