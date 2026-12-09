@@ -1870,6 +1870,11 @@ private function queueCutiDiajukanToApprovers(PemakaianCuti $pemakaianCuti): voi
  */
 private function queueStatusCutiNotification(PemakaianCuti $pemakaianCuti): void
 {
+    // Cuti otomatis dari absensi (C1/C2) tidak mengirim email
+    if ($pemakaianCuti->sumber === \App\Services\CutiAbsensi::SUMBER) {
+        return;
+    }
+
     try {
         $pemakaianCuti->loadMissing('user');
         $user = $pemakaianCuti->user;
@@ -1891,6 +1896,11 @@ private function queueStatusCutiNotification(PemakaianCuti $pemakaianCuti): void
  */
 private function queuePenerimaTugasNotification(PemakaianCuti $pemakaianCuti): void
 {
+    // Cuti otomatis dari absensi (C1/C2) tidak mengirim email
+    if ($pemakaianCuti->sumber === \App\Services\CutiAbsensi::SUMBER) {
+        return;
+    }
+
     try {
         $pemakaianCuti->loadMissing(['user', 'penerimaTugas']);
         $penerima = $pemakaianCuti->penerimaTugas;

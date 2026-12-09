@@ -34,6 +34,7 @@ function Absensi({ divisi }) {
   const [selectedYangMakan, setSelectedYangMakan] = useState([]); // ubah nama
   const [tempSelectedYangMakan, setTempSelectedYangMakan] = useState([]); // ubah nama
   const [searchYangMakan, setSearchYangMakan] = useState(''); // ubah nama
+  const [idTidakMakanAwal, setIdTidakMakanAwal] = useState([]); // yang tidak makan saat modal dibuka (ditaruh paling atas)
   const [exportFormat, setExportFormat] = useState(null);
   const [statusDropdownPosition, setStatusDropdownPosition] = useState({});
   const [loadingOverlay, setLoadingOverlay] = useState(false);
@@ -482,8 +483,10 @@ const handleStatusChange = async (kehadiranId, newStatus, userData = null, tangg
     return;
   }
   
-  // Status yang secara default TIDAK MAKAN: FP Tidak Ter-Record (fp-tr), Izin Setengah Hari (p2), Cuti Setengah Hari (c2)
-  const defaultTidakMakanStatuses = ['fp-tr', 'p2', 'c2'];
+  // Tidak ada status yang default tidak makan: FP-TR, P2, dan C2 default MAKAN (hanya yang ditandai
+  // "Default tidak makan" di data pegawai yang tidak dicentang). Status khusus itu tetap ditaruh di atas daftar.
+  const defaultTidakMakanStatuses = [];
+  const statusDiAtas = ['fp-tr', 'p2', 'c2'];
   
   // Karyawan selain status di atas akan diceklis (makan) secara default
   const defaultYangMakanIds = karyawanHadir
@@ -495,6 +498,16 @@ const handleStatusChange = async (kehadiranId, newStatus, userData = null, tangg
     .filter(id => id);
 
   setTempSelectedYangMakan(defaultYangMakanIds);
+  // Yang tidak makan ditaruh paling atas; urutan dikunci saat modal dibuka agar baris tidak loncat saat dicentang
+  setIdTidakMakanAwal(
+    karyawanHadir
+      .filter(k => {
+        const id = k.user?.id || k.uid;
+        const st = (k.status || '').toLowerCase().trim();
+        return id && (!defaultYangMakanIds.includes(id) || statusDiAtas.includes(st));
+      })
+      .map(k => k.user?.id || k.uid)
+  );
   setShowYangMakanModal(true);
 };
 
@@ -586,6 +599,11 @@ const ModalYangMakan = () => {
     const nama = (item.user?.name || item.nama || '').toLowerCase();
     const search = searchYangMakan.toLowerCase();
     return nama.includes(search);
+  }).sort((a, b) => {
+    // Tidak makan di paling atas, sisanya tetap urut seperti semula
+    const aAtas = idTidakMakanAwal.includes(a.user?.id || a.uid) ? 0 : 1;
+    const bAtas = idTidakMakanAwal.includes(b.user?.id || b.uid) ? 0 : 1;
+    return aAtas - bAtas;
   });
 
   const totalYangMakan = tempSelectedYangMakan.length;
