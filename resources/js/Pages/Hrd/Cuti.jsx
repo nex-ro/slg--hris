@@ -3100,6 +3100,22 @@ const handlePageChangePengajuan = (page) => {
           </select>
         </div>
 
+        {/* Opsi hapus massal absensi: hanya saat cuti yang sudah disetujui diubah jadi ditolak */}
+        {selectedCutiForEdit.status_final === 'disetujui' && editStatusData.status_final === 'ditolak' && (
+          <label className="flex items-start gap-2 p-3 bg-yellow-50 border border-yellow-200 rounded-lg cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!editStatusData.hapus_absensi}
+              onChange={(e) => setEditStatusData({ ...editStatusData, hapus_absensi: e.target.checked })}
+              className="mt-0.5 w-4 h-4"
+            />
+            <span className="text-sm text-yellow-900">
+              Hapus juga absensi C1/C2 pada tanggal cuti ini
+              <span className="block text-xs text-yellow-700">Jika tidak dicentang, absensi dibiarkan seperti sekarang.</span>
+            </span>
+          </label>
+        )}
+
         {/* Catatan */}
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">

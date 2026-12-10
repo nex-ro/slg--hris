@@ -473,11 +473,25 @@ private function updateKehadiranForCuti($pemakaianCuti)
     $tanggalMulai = \Carbon\Carbon::parse($pemakaianCuti->tanggal_mulai);
     $tanggalSelesai = \Carbon\Carbon::parse($pemakaianCuti->tanggal_selesai);
     $uid = $pemakaianCuti->uid;
+
+    // Hari yang absensinya SUDAH punya status (mis. sudah diubah manual) dibiarkan apa adanya;
+    // hanya tanggal yang belum punya status yang diisi cuti.
+    $sudahAdaStatus = function ($tanggal) use ($uid) {
+        return \App\Models\Kehadiran::where('uid', $uid)
+            ->whereDate('tanggal', $tanggal)
+            ->whereNotNull('status')
+            ->where('status', '!=', '')
+            ->exists();
+    };
     
     // Tentukan status kehadiran berdasarkan jenis cuti
     if ($pemakaianCuti->cuti_setengah_hari || $pemakaianCuti->jumlah_hari == 0.5) {
         // Cuti setengah hari (0.5 hari) = C2
         $statusKehadiran = 'C2';
+
+        if ($sudahAdaStatus($tanggalMulai->format('Y-m-d'))) {
+            return;
+        }
         
         // Hanya update 1 hari (tanggal mulai)
         \App\Models\Kehadiran::updateOrCreate(
@@ -501,7 +515,8 @@ private function updateKehadiranForCuti($pemakaianCuti)
         
         while ($currentDate->lte($tanggalSelesai)) {
             // Hanya update hari kerja (Senin-Jumat)
-            if ($currentDate->dayOfWeek >= 1 && $currentDate->dayOfWeek <= 5) {
+            if ($currentDate->dayOfWeek >= 1 && $currentDate->dayOfWeek <= 5
+                && !$sudahAdaStatus($currentDate->format('Y-m-d'))) {
                 \App\Models\Kehadiran::updateOrCreate(
                     [
                         'tanggal' => $currentDate->format('Y-m-d'),
@@ -1632,6 +1647,7 @@ public function updateStatusDirect(Request $request, $id)
     $validated = $request->validate([
         'status_final' => 'required|in:disetujui,ditolak',
         'catatan' => 'nullable|string|max:500',
+        'hapus_absensi' => 'nullable|boolean',
     ]);
     
     if ($validated['status_final'] === 'ditolak' && empty($validated['catatan'])) {
@@ -1779,11 +1795,13 @@ public function updateStatusDirect(Request $request, $id)
             $jatahCutiDipakai->sisa_cuti = floatval($jatahCutiDipakai->sisa_cuti) + $jumlahHariDikembalikan;
             $jatahCutiDipakai->save();
             
-            // Hapus kehadiran cuti
-            \App\Models\Kehadiran::where('uid', $pemakaianCuti->uid)
-                ->whereBetween('tanggal', [$pemakaianCuti->tanggal_mulai->toDateString(), $pemakaianCuti->tanggal_selesai->toDateString()])
-                ->whereIn('status', ['C1', 'C2'])
-                ->delete();
+            // Hapus massal absensi C1/C2 pada rentang cuti: hanya jika dipilih (default: absensi dibiarkan)
+            if ($request->boolean('hapus_absensi')) {
+                \App\Models\Kehadiran::where('uid', $pemakaianCuti->uid)
+                    ->whereBetween('tanggal', [$pemakaianCuti->tanggal_mulai->toDateString(), $pemakaianCuti->tanggal_selesai->toDateString()])
+                    ->whereIn('status', ['C1', 'C2'])
+                    ->delete();
+            }
             
             \Log::info('✅ Edit Status: Jatah cuti dikembalikan karena diubah ke ditolak');
         }
